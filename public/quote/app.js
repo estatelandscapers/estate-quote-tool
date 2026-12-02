@@ -17,6 +17,7 @@
     return `<ul class="desc-list">${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>`;
   };
   const TIERS = ['Basic', 'Standard', 'Premium'];
+  const TIER_LABEL = { Basic: 'Essential', Standard: 'Premium', Premium: 'Luxe' }; const tl = t => TIER_LABEL[t] || t;   // names shown; the keys stay Basic/Standard/Premium
   let D = null, tier = 'Standard';
 
   function track(type, payload) { api('/event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, payload }) }).catch(() => {}); }
@@ -181,7 +182,7 @@
     const heading = `${esc(D.projectTitle || 'Landscape Works')} Fee Proposal</div><div class="eyebrow">Quote ${esc(D.quoteNumber)}`;
 
     const sampleBanner = D.isSample ? `<div style="background:#FFF4E5;border-bottom:2px solid #E08600;color:#5a3a00;padding:12px 16px;font-size:14px;line-height:1.45;">
-        <b>Sample quote — for illustration.</b> This is an example job, not your quote. Prices are indicative only. Try the Basic, Standard and Premium packages to see how the scope and price change — your own quote will arrive the same way.</div>` : '';
+        <b>Sample quote — for illustration.</b> This is an example job, not your quote. Prices are indicative only. Try the Essential, Premium and Luxe packages to see how the scope and price change — your own quote will arrive the same way.</div>` : '';
     root.innerHTML = `
     <div class="frame" oncontextmenu="return false">
       ${sampleBanner}
@@ -193,18 +194,18 @@
         <div class="badges">${badges.join('')}</div>
         <div class="company-addr">${esc(c.name || 'Estate Landscapers')} &middot; ${esc(c.address || '')}${c.abn ? ' &middot; ' + esc(c.abn) : ''}</div>
       </div>
-      ${accepted ? `<div class="accepted-banner">&#10003; Accepted &mdash; ${esc(D.acceptedPackage)} package. Thank you! A signed copy has been emailed to you.</div>` : ''}
+      ${accepted ? `<div class="accepted-banner">&#10003; Accepted &mdash; ${esc(tl(D.acceptedPackage))} package. Thank you! A signed copy has been emailed to you.</div>` : ''}
       ${D.hasSiteplan ? `<div class="siteplan-wrap top"><img id="siteplan" src="/api/public/quote/${token}/siteplan" alt="Site plan" draggable="false"><div class="siteplan-cap">Your site &mdash; tap to enlarge</div></div>` : ''}
       ${accepted ? '' : `<div class="howto">
         <div class="ht-t">How to read this quote</div>
-        <div class="ht-b">Tap <b>Basic</b>, <b>Standard</b> or <b>Premium</b> to compare three levels of finish &mdash; the prices and specifications below update instantly. Items marked <span class="chg-badge">changes with package</span> are the ones that differ; everything else stays the same whichever you choose. When you're happy, tap <b>Accept</b> at the bottom to review the full contract and sign. Nothing is locked in until you sign.</div>
+        <div class="ht-b">Tap <b>Essential</b>, <b>Premium</b> or <b>Luxe</b> to compare three levels of finish &mdash; the prices and specifications below update instantly. Items marked <span class="chg-badge">changes with package</span> are the ones that differ; everything else stays the same whichever you choose. When you're happy, tap <b>Accept</b> at the bottom to review the full contract and sign. Nothing is locked in until you sign.</div>
       </div>`}
       ${D.mixed ? `<div class="mixed-box">
         <div class="mb-t">Your selection</div>
-        <div class="mb-h">${esc(D.mixed.base)} package, with ${D.mixed.changes.length} change${D.mixed.changes.length > 1 ? 's' : ''}</div>
-        ${D.mixed.changes.map(c => `<div class="mb-line"><span>${c.up ? '&uarr;' : '&darr;'} ${esc(c.code)} ${esc(c.name)} &mdash; <b>${esc(c.to)}</b></span><span class="${c.up ? 'mb-up' : 'mb-down'}">${c.delta >= 0 ? '+' : '&minus;'}$${Math.abs(c.delta).toLocaleString('en-AU')}</span></div>`).join('')}
+        <div class="mb-h">${esc(tl(D.mixed.base))} package, with ${D.mixed.changes.length} change${D.mixed.changes.length > 1 ? 's' : ''}</div>
+        ${D.mixed.changes.map(c => `<div class="mb-line"><span>${c.up ? '&uarr;' : '&darr;'} ${esc(c.code)} ${esc(c.name)} &mdash; <b>${esc(tl(c.to))}</b></span><span class="${c.up ? 'mb-up' : 'mb-down'}">${c.delta >= 0 ? '+' : '&minus;'}$${Math.abs(c.delta).toLocaleString('en-AU')}</span></div>`).join('')}
       </div><div class="pkg-desc" id="pkgDesc" style="display:none;"></div>` : `<div class="pkg-row" id="pkgRow">
-        ${TIERS.map(t => `<div class="pkg ${t === tier ? 'on' : ''}" data-t="${t}"><b>${t}</b><div class="eo">${t === 'Basic' ? 'Entry spec' : '+' + money(eoFor(t)) + ' vs Basic'}</div></div>`).join('')}
+        ${TIERS.map(t => `<div class="pkg ${t === tier ? 'on' : ''}" data-t="${t}"><b>${tl(t)}</b><div class="eo">${t === 'Basic' ? 'Entry spec' : '+' + money(eoFor(t)) + ' vs Essential'}</div></div>`).join('')}
       </div>
       <div class="pkg-desc" id="pkgDesc"></div>`}
       <div class="box deliv-box"><div class="box-title">Scope 1 &mdash; Landscaping Works Deliverables</div><div id="delivs"></div></div>
@@ -216,7 +217,7 @@
       <div class="total-card" id="totalCard"></div>
       <div class="pay"><b>Payment schedule</b><br>${esc(D.paymentScheduleText || '')}</div>
       ${accepted ? '' : D.isSample ? `<div class="cta-wrap"><div class="cta-sub" style="font-size:14px;"><b>This sample can't be accepted.</b> When your own quote arrives, this is where you'll choose a package and sign.</div></div>`
-        : `<div class="cta-wrap"><button class="btn btn-blue" id="acceptBtn">Accept <span id="acceptTier">${tier}</span> package &amp; review contract &rarr;</button>
+        : `<div class="cta-wrap"><button class="btn btn-blue" id="acceptBtn">Accept <span id="acceptTier">${tl(tier)}</span> package &amp; review contract &rarr;</button>
         <div class="cta-sub">You'll review the full contract, warranty and your protections before signing.</div></div>`}
       <footer>${esc(c.tagline || 'Integrity. Precision. Value.')}</footer>
       <div class="wm" aria-hidden="true">${Array.from({ length: 24 }).map(() => `<span>Prepared by Estate Landscapers &middot; Quote ${esc(D.quoteNumber || '')} &middot; Not for distribution</span>`).join('')}</div>
@@ -249,12 +250,12 @@
     });
   }
 
-  function descHtml(t) { return `<b>${t}:</b> ${esc(D.pkgDesc[t] || '')}`; }
+  function descHtml(t) { return `<b>${tl(t)}:</b> ${esc(D.pkgDesc[t] || '')}`; }
 
   function renderDynamic() {
     document.querySelectorAll('.pkg').forEach(p => p.classList.toggle('on', p.dataset.t === tier));
     if (!D.mixed) document.getElementById('pkgDesc').innerHTML = descHtml(tier);
-    const at = document.getElementById('acceptTier'); if (at) at.textContent = tier;
+    const at = document.getElementById('acceptTier'); if (at) at.textContent = tl(tier);
     document.getElementById('delivs').innerHTML = D.scope1.map(d => {
       const lineTier = (D.mixed && d.tierOverride) ? d.tierOverride : tier;
       const pt = d.perTier[lineTier];
@@ -262,14 +263,14 @@
       const isRem = d.behaviour === 'remeasurable';
       const shared = d.sharedEnabled ? ` &middot; shared ${d.sharedPct}% with neighbour` : '';
       const alts = d.changes ? TIERS.filter(t => t !== lineTier && d.alternates[t] && d.alternates[t] !== pt.spec)
-        .map(t => `${t}: ${d.alternates[t]}`).join(' \u00B7 ') : '';
+        .map(t => `${tl(t)}: ${d.alternates[t]}`).join(' \u00B7 ') : '';
       return `<div class="deliv${d.changes ? ' varies' : ''}" data-line="${esc(d.code)}">
         <div class="t"><span class="code">${esc(d.code)}</span>${esc(d.name)}${d.changes ? '<span class="chg-badge">changes with package</span>' : ''}</div>
         <div class="spec-line"><div class="n">${esc(pt.spec || d.name)}</div><div class="p">${money(pt.price)}</div></div>
         ${alts ? `<div class="alt-line">Other packages &mdash; ${esc(alts)}</div>` : ''}
         ${scopeHtml(d.description)}
         ${isRem ? `<div class="rem-line">&#9878; ${esc(String(d.qty))} ${esc(d.unit)} @ ${money(pt.rate)}/${esc(d.unit)} &mdash; remeasurable: final quantity measured on site${shared}</div>` : ''}
-        ${eo > 0 ? `<div class="eo-line">+${money(eo)} over the Basic spec for this item</div>` : ''}</div>`;
+        ${eo > 0 ? `<div class="eo-line">+${money(eo)} over the Essential spec for this item</div>` : ''}</div>`;
     }).join('');
     // Total = (Scope 1 + Scope 2) x (1 + % surcharges) + fixed surcharges, then GST
     const sub = D.mixed ? D.mixed.sellExGst : D.tierTotals[tier];
@@ -277,7 +278,7 @@
     const works = sub + s2;
     const sur = D.surchargePerTier ? D.surchargePerTier[tier] : 0;
     const exGst = works + sur;
-    let rows = `<div class="r"><span>Scope 1 subtotal &mdash; ${D.mixed ? D.mixed.base + ' + changes' : tier}</span><span>${money(sub)}</span></div>`;
+    let rows = `<div class="r"><span>Scope 1 subtotal &mdash; ${D.mixed ? tl(D.mixed.base) + ' + changes' : tl(tier)}</span><span>${money(sub)}</span></div>`;
     if (s2 > 0) rows += `<div class="r"><span>Scope 2 disposal (est. &mdash; remeasurable)</span><span>${money(s2)}</span></div>`;
     if (sur > 0 && D.surcharges && D.surcharges.length)
       rows += `<div class="r"><span>Site-specific surcharges &mdash; ${D.surcharges.map(s => esc(s.code) + ' ' + esc(s.name) + (s.kind === 'percent' ? ` (+${s.rate}%)` : '')).join(', ')}</span><span>${money(sur)}</span></div>`;
@@ -308,7 +309,7 @@
           <label class="gate"><input type="checkbox" id="gate"> <span>I confirm I have reviewed the <b>Standard Conditions, Special Clauses, Warranty and Your Protections</b> in full.</span></label>
           <div style="display:flex;gap:8px;justify-content:space-between;"><button class="btn btn-ghost" id="cancel">Cancel</button><button class="btn btn-blue" id="next1" ${reviewed ? '' : 'disabled style="opacity:.5;cursor:not-allowed"'}>Agree &amp; continue</button></div>`;
         const docs = {
-          std: `<b>STANDARD CONTRACT TERMS &amp; CONDITIONS</b>\n\nBetween ${autofill(D.company.name + ' (' + D.company.abn + ', ' + D.company.lic + ')')} and ${autofill(D.client)}, ${autofill(D.address)}.\nPackage: ${autofill(tier)} &middot; Quote ${autofill(D.quoteNumber)}\n\n${esc(cc.standardConditions || '')}`,
+          std: `<b>STANDARD CONTRACT TERMS &amp; CONDITIONS</b>\n\nBetween ${autofill(D.company.name + ' (' + D.company.abn + ', ' + D.company.lic + ')')} and ${autofill(D.client)}, ${autofill(D.address)}.\nPackage: ${autofill(tl(tier))} &middot; Quote ${autofill(D.quoteNumber)}\n\n${esc(cc.standardConditions || '')}`,
           spec: `<b>SPECIAL CLAUSES &mdash; Quote ${esc(D.quoteNumber)}</b>\n\n${esc(cc.specialClauses || 'None for this quote.')}`,
           warranty: `<b>WARRANTY</b>\n\n${esc(cc.warranty || '')}`,
           protect: `<div style="font-weight:800;margin-bottom:8px;">WHY YOU'RE IN SAFE HANDS</div>` + (cc.protections || []).map(p => `<div class="protect"><div class="ic">&#10003;</div><div><b>${esc(p.title)}</b><span>${esc(p.detail)}</span></div></div>`).join('')
@@ -327,7 +328,7 @@
           <div class="field"><label>Full name</label><input id="fname" value="${esc(D.client || '')}" placeholder="Your full name"></div>
           <div class="field"><label>Email (for your signed copy)</label><input id="femail" type="email" value="${esc(D.clientEmail || '')}" placeholder="you@example.com"></div>
           <div class="field"><label>Signature</label><div class="sig-tabs"><div class="sig-tab on" data-m="type">Type</div><div class="sig-tab" data-m="draw">Draw</div></div><div id="sigArea"></div></div>
-          <label class="gate"><input type="checkbox" id="c1"> <span id="c1t">I agree to sign this contract electronically, and I understand that applying my signature creates a legally binding contract with Estate Landscapers for the ${esc(tier)} package.</span></label>
+          <label class="gate"><input type="checkbox" id="c1"> <span id="c1t">I agree to sign this contract electronically, and I understand that applying my signature creates a legally binding contract with Estate Landscapers for the ${esc(tl(tier))} package.</span></label>
           <label class="gate"><input type="checkbox" id="c2"> <span id="c2t">I confirm that I am ${esc(D.client || 'the client named on this quote')} (or am authorised to sign on their behalf), and that a copy of the signed contract may be sent to the email address above.</span></label>
           <div class="err" id="err" style="display:none;"></div>
           <div style="display:flex;gap:8px;justify-content:space-between;"><button class="btn btn-ghost" id="back2">Back</button><button class="btn btn-blue" id="signBtn">Apply signature &amp; accept</button></div>`;
@@ -373,7 +374,7 @@
       } else if (step === 3) {
         const emailedClient = res && res.emailed && res.emailed.client;
         overlay.querySelector('.modal').innerHTML = stepsBar() + `
-          <div class="done-box">&#10003; Signed &amp; accepted &mdash; ${tier} package<br>
+          <div class="done-box">&#10003; Signed &amp; accepted &mdash; ${tl(tier)} package<br>
           <span class="muted">${emailedClient ? 'A signed copy has been emailed to you and to our office.' : 'Your acceptance is recorded. We\'ll be in touch shortly with your signed copy.'}</span></div>
           <div style="text-align:center;margin-top:16px;"><button class="btn btn-ghost" id="closeDone">Close</button></div>`;
         overlay.querySelector('#closeDone').addEventListener('click', () => { overlay.remove(); location.reload(); });

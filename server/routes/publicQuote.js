@@ -312,7 +312,7 @@ router.post('/:token/sign', async (req, res) => {
       const html = `<p>Contract signed and accepted.</p>
         <p><b>Quote:</b> ${fresh.quote_number} — ${fresh.project_title}<br>
         <b>Client:</b> ${fresh.client_name} · ${fresh.address}<br>
-        <b>Package:</b> ${tier} · <b>Total:</b> $${totals.grandIncGst.toLocaleString()} inc. GST<br>
+        <b>Package:</b> ${require('../utils/tiers').tierLabel(tier)} · <b>Total:</b> $${totals.grandIncGst.toLocaleString()} inc. GST<br>
         <b>Signed by:</b> ${name} at ${sydneyTime(fresh.accepted_at)} (Sydney time)</p>
         ${sha ? `<p style="font-size:12px;color:#666">Document fingerprint (SHA-256): <code>${sha}</code><br>Keep this with your copy. The attached PDF is the signed record; its fingerprint matches ours.</p>` : ''}
         <p style="color:#888">Integrity. Precision. Value. — Estate Landscapers</p>`;
@@ -329,7 +329,7 @@ router.post('/:token/sign', async (req, res) => {
       try {
         // Office copy only: an earlier signed revision is now waiting to be closed.
         const officeHtml = replaced.length ? html + `<p style="border-left:3px solid #1E5BFF;padding-left:10px;"><b>This replaces ${replaced.join(', ')}.</b> ${replaced.join(', ')} no longer counts as the won job. Open the quote tool to close ${replaced.length === 1 ? 'it' : 'them'} as the predecessor — selections and the purchase order move across when you do.</p>` : html;
-        const r = await sendMail({ to: settingGet('company_email'), subject: `SIGNED: Quote ${fresh.quote_number} — ${fresh.client_name} (${tier})${replaced.length ? ' — replaces ' + replaced.join(', ') : ''}`, html: officeHtml, attachments });
+        const r = await sendMail({ to: settingGet('company_email'), subject: `SIGNED: Quote ${fresh.quote_number} — ${fresh.client_name} (${require('../utils/tiers').tierLabel(tier)})${replaced.length ? ' — replaces ' + replaced.join(', ') : ''}`, html: officeHtml, attachments });
         if (r && r.skipped) { outcome.push('office: SMTP not configured'); anyFail = true; }
         else { outcome.push('office: sent'); anySent = true; }
       } catch (e) { outcome.push('office FAILED: ' + e.message); anyFail = true; console.error('office email failed', e.message); }

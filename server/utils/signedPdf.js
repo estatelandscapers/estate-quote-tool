@@ -53,7 +53,7 @@ function buildSignedPdf({ quote, totals, settings, deliverables = [], surcharges
     doc.text(`Quote: ${quote.quote_number}          Date: ${quote.quote_date || ''}`);
     doc.text(`Client: ${quote.client_name || ''}`);
     doc.text(`Site: ${quote.address || ''}`);
-    doc.text(`Package accepted: ${quote.accepted_package || ''}`);
+    doc.text(`Package accepted: ${require('./tiers').tierLabel(quote.accepted_package || '')}`);
     doc.fontSize(11).fillColor('#1E5BFF')
       .text(`Contract Price: ${money(totals.grandExGst)} + GST  =  ${money(totals.grandIncGst)} inc. GST`).fillColor('#000');
 

@@ -17,6 +17,7 @@ const money = n => (n < 0 ? '−$' : '$') + Math.abs(Math.round(n || 0)).toLocal
 const money2 = n => '$' + (n || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const esc = s => (s == null ? '' : String(s)).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const TIERS = ['Basic', 'Standard', 'Premium'];
+const TIER_LABEL = { Basic: 'Essential', Standard: 'Premium', Premium: 'Luxe' }; const tl = t => TIER_LABEL[t] || t;   // names shown; the keys stay Basic/Standard/Premium
 const BEHAV = { none: '', remeasurable: 'Remeasurable', rate_only: 'Rate only', optional: 'Optional', allowance: 'Allowance' };
 let USER = null;
 let state = { tab: 'leads', leadsSub: 'summary', precallDone: false, hideClosed: true, calMonth: null, leadId: null, leadStage: null, leadPhase: null, callStep: 0, showLost: false, pendingCheckedAt: 0, incGst: false, editorSub: 'surcharges', matCat: 'material', pricingSub: 'live', recipesSub: 'live', pendingCounts: { pricing: 0, recipes: 0 }, recipeCode: null, recipeVariant: null, selQuoteId: null, quoteId: null, poId: null, showSuperseded: false, scrollY: 0, jobsFy: 'all' };
@@ -187,7 +188,7 @@ async function openBehaviour(quoteId) {
   if (a.error) return openDrawer(`<h3>Behaviour record</h3><p class="muted">${esc(a.error)}</p>`);
   const maxSec = Math.max(1, ...a.sections.map(s => s.seconds), ...a.lines.map(l => l.seconds));
   const bar = (label, sec) => `<div class="r"><span>${esc(label)}</span><div class="bar"><i style="width:${Math.round(sec / maxSec * 100)}%"></i></div><span class="num">${secs(sec)}</span></div>`;
-  const pk = ['Basic', 'Standard', 'Premium'].map(k => `${k} ${a.packages[k] || 0}×`).join(' · ');
+  const pk = ['Basic', 'Standard', 'Premium'].map(k => `${tl(k)} ${a.packages[k] || 0}×`).join(' · ');
   const accept = a.signStep >= 3 ? 'Signed' : a.signStep >= 2 ? 'Reached the signature step, did not sign' : a.reachedAccept ? 'Opened the contract review, did not sign' : 'Never tapped Accept';
   openDrawer(`<h3>Quote ${esc(a.quoteNumber)} · behaviour record</h3>
     <div class="muted" style="font-size:12px;">${esc(a.client || '')}${a.address ? ' · ' + esc(a.address) : ''}${a.sentAt ? ' · sent ' + esc(sydTime(a.sentAt)) + (a.sentBy ? ' by ' + esc(a.sentBy) : '') : ' · not sent yet'}</div>
@@ -1418,7 +1419,7 @@ async function customDialog(q, existing, done) {
         const v0 = existing && existing.value && existing.value[t] != null ? existing.value[t] : '';
         const c0 = existing && existing.lineCost && existing.lineCost[t] != null ? existing.lineCost[t] : '';
         const tot = x => x === '' ? '' : Math.round(x * q0 * 100) / 100;
-        return `<tr data-trow="${t}"><td><b class="tname">${t}</b></td>
+        return `<tr data-trow="${t}"><td><b class="tname">${tl(t)}</b></td>
         <td><input data-cs="${t}" value="${esc(existing && existing.customSpec ? (existing.customSpec[t] || '') : '')}"></td>
         <td class="right"><input data-cr="${t}" type="number" step="0.01" style="text-align:right;" placeholder="per unit" value="${v0}"></td>
         <td class="right"><input data-cv="${t}" type="number" step="0.01" style="text-align:right;" placeholder="qty × rate" value="${tot(v0)}"></td>
@@ -1436,7 +1437,7 @@ async function customDialog(q, existing, done) {
   const applyTierMode = () => {
     const t = bg.querySelector('input[name=cutier]:checked').value === 'tiered';
     bg.querySelectorAll('[data-trow]').forEach(r => { if (r.dataset.trow !== 'Standard') r.style.display = t ? '' : 'none'; });
-    bg.querySelector('[data-trow="Standard"] .tname').textContent = t ? 'Standard' : 'All packages';
+    bg.querySelector('[data-trow="Standard"] .tname').textContent = t ? tl('Standard') : 'All packages';
   };
   const recalcMargin = () => TIERS.forEach(t => {
     const s = parseFloat(bg.querySelector(`[data-cv="${t}"]`).value) || 0;
@@ -2706,7 +2707,7 @@ async function quoteEditor(v) {
       <div class="grid3">
         <div class="field"><label>How was it approved</label><select id="wonHow"><option value="po">Client purchase order (PO)</option><option value="contract">Signed contract returned (paper / email)</option><option value="email">Written approval by email</option></select></div>
         <div class="field"><label>Their reference *</label><input id="wonRef" placeholder="PO number, contract or email reference"></div>
-        <div class="field"><label>Package approved</label><select id="wonPkg">${['Basic', 'Standard', 'Premium'].map(tq => `<option ${tq === (q.defaultPackage || 'Standard') ? 'selected' : ''}>${tq}</option>`).join('')}</select></div>
+        <div class="field"><label>Package approved</label><select id="wonPkg">${['Basic', 'Standard', 'Premium'].map(tq => `<option value="${tq}" ${tq === (q.defaultPackage || 'Standard') ? 'selected' : ''}>${tl(tq)}</option>`).join('')}</select></div>
         <div class="field"><label>Date approved</label><input id="wonDate" type="date" value="${localYmd()}"></div>
         <div class="field"><label>Contract value ex GST</label><input id="wonValue" placeholder="leave blank to use the quote total"><span class="muted" style="font-size:10.5px;">Blank = the quote's total for that package. Enter the PO figure if it differs — the difference is recorded.</span></div>
         <div class="field"><label>Approved by (client side)</label><input id="wonBy" placeholder="Name on the PO / email"></div>
@@ -2727,7 +2728,7 @@ async function quoteEditor(v) {
       <div class="field"><label>Site address</label><input id="f_address" value="${esc(q.address || '')}"></div>
     </div>
     <div class="grid3">
-      <div class="field"><label>Base package</label><div class="seg" id="segPkg">${TIERS.map(t => `<button data-v="${t}" class="${q.defaultPackage === t ? 'on' : ''}">${t}</button>`).join('')}</div></div>
+      <div class="field"><label>Base package</label><div class="seg" id="segPkg">${TIERS.map(t => `<button data-v="${t}" class="${q.defaultPackage === t ? 'on' : ''}">${tl(t)}</button>`).join('')}</div></div>
       <div class="field"><label>Customer tier ${isAdmin() ? '(margin target)' : ''}</label><select id="f_ctier">${['Bronze', 'Silver', 'Gold'].map(t => `<option ${q.customerTier === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <div class="field"><label>Crew size (site time)</label><input id="f_crew" type="number" min="1" max="10" value="${q.crewSize || 2}"></div>
     </div>
@@ -3126,7 +3127,7 @@ async function quoteEditor(v) {
               <input data-val="${it.id}" data-t="${t}" type="number" step="0.01" value="${it.value && it.value[t] != null ? it.value[t] : ''}" placeholder="sell $/unit" style="width:84px;font-size:10.5px;" title="What the client pays per ${esc(it.unit || 'unit')} — the engine multiplies by qty">
               <input data-lcost="${it.id}" data-t="${t}" type="number" step="0.01" value="${it.lineCost && it.lineCost[t] != null ? it.lineCost[t] : ''}" placeholder="cost $/unit" style="width:84px;font-size:10.5px;" title="Our cost per ${esc(it.unit || 'unit')} — the engine multiplies by qty">
               <span class="muted vo-tot" data-vot="${it.id}" data-t="${t}" style="font-size:9.5px;"></span></div>`).join('')}
-            <label style="font-size:9.5px;display:inline-flex;align-items:center;gap:5px;" title="Tick to enter a different sell and cost for Basic, Standard and Premium">
+            <label style="font-size:9.5px;display:inline-flex;align-items:center;gap:5px;" title="Tick to enter a different sell and cost for Essential, Premium and Luxe">
               <input type="checkbox" data-votier="${it.id}" ${it.customTiered ? 'checked' : ''} style="width:auto;"> different per package${it.customTiered ? '' : ' <span class="muted">(one figure covers all three)</span>'}</label></div>
           ${it.descIsCustom ? '<span class="muted" style="font-size:9.5px;">edited for this quote</span>' : ''}
           <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;align-items:center;">
@@ -3143,7 +3144,7 @@ async function quoteEditor(v) {
         ${tierCells}
         <td class="right"><span class="mv"><button class="btn btn-ghost btn-sm" data-move="${it.id}" data-dir="-1" title="Move up">▲</button><button class="btn btn-ghost btn-sm" data-move="${it.id}" data-dir="1" title="Move down">▼</button></span> ${it.priceItemId ? `<button class="btn btn-ghost btn-sm" data-dup="${it.id}" title="Add another one of these — e.g. a second retaining wall elsewhere on the property">+</button> ` : ''}${it.isCustom ? `<button class="btn btn-ghost btn-sm" data-cedit="${it.id}" title="Edit this custom deliverable">Edit</button> ` : ''}<button class="btn btn-danger btn-sm" data-del="${it.id}">✕</button></td></tr>`;
     };
-    const head = `<table class="qb"><thead><tr><th>Code</th><th>Deliverable</th><th>Qty</th><th class="center">Basic</th><th class="center">Standard</th><th class="center">Premium</th><th></th></tr></thead><tbody>`;
+    const head = `<table class="qb"><thead><tr><th>Code</th><th>Deliverable</th><th>Qty</th><th class="center">Essential</th><th class="center">Premium</th><th class="center">Luxe</th><th></th></tr></thead><tbody>`;
     $('#scope1').innerHTML = q.items.scope1.length ? head + q.items.scope1.map(row).join('') + '</tbody></table>' : '<p class="muted">No Scope 1 items yet.</p>';
     $('#scope2').innerHTML = q.items.scope2.length ? head + q.items.scope2.map(row).join('') + '</tbody></table>' : '<p class="muted">No Scope 2 items yet.</p>';
     if (c.mixed) {
@@ -3800,7 +3801,7 @@ function indicativeLine(cur) {
     const fixed = typeof d === 'object' ? d.fixed : 0;
     return `<b>${VNAME[k]}</b> ${money2(variable)}/${esc(cur.unit)}${fixed ? ` + ${money(fixed)} per job` : ''}`;
   });
-  return 'Indicative cost at Standard — ' + parts.join(' &nbsp;·&nbsp; ') +
+  return 'Indicative cost at Premium — ' + parts.join(' &nbsp;·&nbsp; ') +
     '<br><span style="color:var(--grey);">Variable is per ' + esc(cur.unit) + '; fixed costs (plant hire, delivery) are charged once per job, so compare the two separately.</span>';
 }
 async function recipesTab(v) {
@@ -3815,7 +3816,7 @@ async function recipesTab(v) {
         <button data-v="pending" class="on">Pending <span class="cnt">${pendCount}</span></button>
       </div><div class="rule"></div>
       <div class="sub">Deliverables added to Pricing from a custom line that don't have a recipe yet. Until one exists they cost at the figure typed on the original quote, so quotes stay accurate in the meantime.</div>
-      <table class="resp"><thead><tr><th>Code</th><th>Deliverable</th><th>Came from</th><th class="right">Cost in use</th><th class="right">Standard sell</th><th></th></tr></thead><tbody>
+      <table class="resp"><thead><tr><th>Code</th><th>Deliverable</th><th>Came from</th><th class="right">Cost in use</th><th class="right">Premium sell</th><th></th></tr></thead><tbody>
       ${pending.map(p => `<tr><td data-l="Code"><b>${esc(p.code)}</b></td>
         <td data-l="Deliverable">${esc(p.name)}${p.description ? `<br><span class="muted" style="font-size:10.5px;">${esc(p.description.slice(0, 90))}</span>` : ''}</td>
         <td data-l="From">Quote ${esc(p.originQuote || '—')}</td>
@@ -3870,7 +3871,7 @@ async function recipesTab(v) {
       ${R.isDefault ? '<span class="tag tag-accepted">Default delivery method</span>' : (isAdmin() ? `<button class="btn btn-ghost btn-sm" id="mkDef">Make this the default</button>` : '')}
       ${isAdmin() && (R.deliveryCost > 0) ? `<span style="font-size:11px;color:var(--gold);">Legacy whole-recipe delivery $ <input type="number" id="r_del" value="${R.deliveryCost || 0}" style="width:80px;display:inline-block;"> — set this to 0 and use the per-material delivery rules instead</span>` : `<span style="font-size:11px;" class="muted">Delivery is set per material (below), from each vendor in Costs.</span><input type="hidden" id="r_del" value="0">`}
     </div>
-    <table><thead><tr><th>Component</th><th>Item / vendor</th><th>Ratio</th><th>Waste %</th><th class="center">Basic</th><th class="center">Standard</th><th class="center">Premium</th><th>Days</th><th></th></tr></thead><tbody>
+    <table><thead><tr><th>Component</th><th>Item / vendor</th><th>Ratio</th><th>Waste %</th><th class="center">Essential</th><th class="center">Premium</th><th class="center">Luxe</th><th>Days</th><th></th></tr></thead><tbody>
     ${R.components.map(c => {
       if (c.kind === 'labour') return `<tr><td><span class="tag t-in">Our labour</span></td><td class="muted">Own crew · person-hrs per ${esc(cur.unit)}</td><td>—</td><td>—</td>
         ${['Basic', 'Standard', 'Premium'].map(t => `<td class="center"><input type="number" step="0.01" value="${c.hrs[t] || 0}" data-rh="${R.id}|${c.id}|${t}" style="width:70px;text-align:center;"></td>`).join('')}
@@ -3958,7 +3959,7 @@ async function selectionsTab(v) {
     <div class="sub">Every won job lands here first. Confirm how each deliverable will actually be done and who supplies it — then lock it and the PO is raised from those decisions.</div><div class="rule"></div>
     <table class="resp"><thead><tr><th>Quote</th><th>Client / site</th><th>Package</th><th>Stage</th><th>PO</th><th></th></tr></thead><tbody>
     ${rows.map(r => `<tr><td><b>${esc(r.quoteNumber)}</b></td><td>${esc(r.client || '')}<br><span class="muted" style="font-size:10.5px;">${esc(r.address || '')}</span></td>
-      <td>${esc(r.acceptedPackage || '')}</td>
+      <td>${esc(tl(r.acceptedPackage || ''))}</td>
       <td><span class="tag ${r.locked ? 'tag-accepted' : 'tag-incomplete'}">${esc(r.stage)}</span></td>
       <td>${r.poNumber ? esc(r.poNumber) : '<span class="muted">—</span>'}</td>
       <td class="right"><button class="btn ${r.locked ? 'btn-ghost' : 'btn-blue'} btn-sm" data-sel="${r.id}">${r.locked ? 'View' : 'Make selections'}</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">No won jobs yet.</td></tr>'}
@@ -4029,7 +4030,7 @@ async function pricingSheet(v) {
 
   if (sub === 'pending') {
     body.innerHTML = `<div class="sub" style="margin-bottom:8px;">Custom lines created on quotes. They already work on the quote they came from — this only decides whether they join the reusable list.</div>
-      <table class="resp"><thead><tr><th>Code</th><th>Deliverable</th><th>Created on</th><th>Pricing</th><th class="right">Standard sell</th><th class="right">Our cost</th><th class="right">Margin</th><th></th></tr></thead><tbody>
+      <table class="resp"><thead><tr><th>Code</th><th>Deliverable</th><th>Created on</th><th>Pricing</th><th class="right">Premium sell</th><th class="right">Our cost</th><th class="right">Margin</th><th></th></tr></thead><tbody>
       ${pending.map(p => `<tr><td data-l="Code"><b>${esc(p.code)}</b></td>
         <td data-l="Deliverable"><b>${esc(p.name)}</b>${p.description ? `<br><span class="muted" style="font-size:10.5px;">${esc(p.description.slice(0, 90))}</span>` : ''}</td>
         <td data-l="From">${esc(p.quoteNumber || '')} · ${esc(p.client || '')}</td>
@@ -4070,12 +4071,12 @@ async function pricingSheet(v) {
         ${p.description ? `<br><span class="muted" style="font-size:10.5px;">${esc(String(p.description).split(/\r?\n/)[0].slice(0, 80))}${String(p.description).includes('\n') ? ' …' : ''}</span>` : ''}</td>
       ${isAdmin() ? `<td data-l="Section"><select data-sec="${p.id}" style="font-size:11px;max-width:150px;">${secOpts(p.sectionId)}</select></td>` : ''}
       <td data-l="Unit">${esc(p.unit || '')}</td>
-      <td data-l="Basic" class="right">${money((p.tiers && p.tiers.Basic) ? p.tiers.Basic.sell : 0)}</td>
-      <td data-l="Standard" class="right">${money((p.tiers && p.tiers.Standard) ? p.tiers.Standard.sell : 0)}</td>
-      <td data-l="Premium" class="right">${money((p.tiers && p.tiers.Premium) ? p.tiers.Premium.sell : 0)}</td>
+      <td data-l="Essential" class="right">${money((p.tiers && p.tiers.Basic) ? p.tiers.Basic.sell : 0)}</td>
+      <td data-l="Premium" class="right">${money((p.tiers && p.tiers.Standard) ? p.tiers.Standard.sell : 0)}</td>
+      <td data-l="Luxe" class="right">${money((p.tiers && p.tiers.Premium) ? p.tiers.Premium.sell : 0)}</td>
       <td class="right">${isAdmin() ? `<button class="btn btn-ghost btn-sm" data-pi="${p.id}">Edit</button>` : ''}</td></tr>`;
 
-  const head = `<thead><tr>${isAdmin() ? '<th>#</th>' : ''}<th>Code</th><th>Deliverable</th>${isAdmin() ? '<th>Section</th>' : ''}<th>Unit</th><th class="right">Basic</th><th class="right">Standard</th><th class="right">Premium</th><th></th></tr></thead>`;
+  const head = `<thead><tr>${isAdmin() ? '<th>#</th>' : ''}<th>Code</th><th>Deliverable</th>${isAdmin() ? '<th>Section</th>' : ''}<th>Unit</th><th class="right">Essential</th><th class="right">Premium</th><th class="right">Luxe</th><th></th></tr></thead>`;
 
   body.innerHTML = `
     ${isAdmin() ? `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
@@ -4157,7 +4158,7 @@ function editPriceItem(item, v, sections) {
     <div class="field"><label>Scope description — shown to the client, on the contract and the site PO</label>
       <textarea id="p_desc" rows="3" placeholder="e.g. Supply and install turf to prepared areas including underlay sand, starter fertiliser and consolidation.">${esc(item?.description || '')}</textarea>
       <span class="muted" style="font-size:10px;">This is the default. It can be tailored per quote in the builder, and again at Selections for the site team.</span></div>
-    ${TIERS.map(tt => `<div class="grid2"><div class="field"><label>${tt} spec</label><input id="p_${tt}_spec" value="${esc(t[tt].spec || '')}"></div><div class="field"><label>${tt} sell $</label><input id="p_${tt}_sell" type="number" value="${t[tt].sell || 0}"></div></div>`).join('')}
+    ${TIERS.map(tt => `<div class="grid2"><div class="field"><label>${tl(tt)} spec</label><input id="p_${tt}_spec" value="${esc(t[tt].spec || '')}"></div><div class="field"><label>${tl(tt)} sell $</label><input id="p_${tt}_sell" type="number" value="${t[tt].sell || 0}"></div></div>`).join('')}
     <div style="display:flex;gap:8px;justify-content:space-between;margin-top:8px;">${item ? '<button class="btn btn-danger" id="p_del">Delete</button>' : '<span></span>'}<div style="display:flex;gap:8px;"><button class="btn btn-ghost" id="p_cancel">Cancel</button><button class="btn btn-blue" id="p_save">Save</button></div></div></div>`;
   document.body.appendChild(bg);
   $('#p_cancel').addEventListener('click', () => bg.remove());
@@ -4315,7 +4316,7 @@ async function settingsTab(v) {
       <button class="btn btn-blue btn-sm" id="ingestRun">Pull last 2 weeks of jobs now</button>
       <span id="ingestResult" style="font-size:11.5px;"></span>
     </div></div>
-  <div class="card"><h2>Package descriptions</h2><div class="rule"></div>${TIERS.map(t => `<div class="field"><label>${t}</label><textarea id="set_pkg_desc_${t.toLowerCase()}" rows="2">${esc(s['pkg_desc_' + t.toLowerCase()])}</textarea></div>`).join('')}<button class="btn btn-blue" id="savePkg">Save descriptions</button></div>
+  <div class="card"><h2>Package descriptions</h2><div class="rule"></div>${TIERS.map(t => `<div class="field"><label>${tl(t)}</label><textarea id="set_pkg_desc_${t.toLowerCase()}" rows="2">${esc(s['pkg_desc_' + t.toLowerCase()])}</textarea></div>`).join('')}<button class="btn btn-blue" id="savePkg">Save descriptions</button></div>
   <div class="card"><h2>Contract text</h2><div class="sub">Protections: one per line as "Title|Detail".</div><div class="rule"></div>
     <div class="field"><label>Default special clauses</label><textarea id="set_default_special_clauses" rows="3">${esc(s.default_special_clauses)}</textarea></div>
     <div class="field"><label>Warranty</label><textarea id="set_warranty_text" rows="4">${esc(s.warranty_text)}</textarea></div>

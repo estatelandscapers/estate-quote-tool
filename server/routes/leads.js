@@ -1202,7 +1202,7 @@ router.get('/:id/sample-message', (req, res) => {
   const link = `${req.protocol}://${req.get('host')}/q/${s.token}`;
   res.json({ ok: true, link, quoteNumber: s.quote_number,
     subject: 'How our quotes work — a sample from Estate Landscapers',
-    message: `Hi ${first},\n\nGood to meet you today. Here's a sample of how our quotes work — it's an example job in Cronulla, not yours, so the numbers won't match your project:\n\n${link}\n\nHave a play with the Basic, Standard and Premium packages to see how the scope and price change. Your own quote will arrive the same way within 48 hours of the site visit.\n\n${me}\n${phone}` });
+    message: `Hi ${first},\n\nGood to meet you today. Here's a sample of how our quotes work — it's an example job in Cronulla, not yours, so the numbers won't match your project:\n\n${link}\n\nHave a play with the Essential, Premium and Luxe packages to see how the scope and price change. Your own quote will arrive the same way within 48 hours of the site visit.\n\n${me}\n${phone}` });
 });
 
 // "Not a fit" reply — for small jobs, or any job we choose not to quote. Loaded into the

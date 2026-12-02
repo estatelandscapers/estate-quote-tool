@@ -236,7 +236,7 @@ If anything comes to mind in the meantime that we did not cover on site, reply h
 {{quotelink}}
 
 A few pointers for reading it:
-• It shows three levels of finish — Basic, Standard and Premium — so you can compare what each includes.
+• It shows three levels of finish — Essential, Premium and Luxe — so you can compare what each includes.
 • Every item is priced separately, so you can add, remove or stage parts of the work.
 • When you are happy, you can accept and sign on the same page.
 

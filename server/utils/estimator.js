@@ -45,7 +45,7 @@ const DEFAULTS = {
   est_slots_per_half: '2',       // Friday bookings accepted per AM / PM half
   est_hot_sessions: '2',         // sessions in the hot window = hot
   est_hot_window_h: '48',
-  est_hot_toggles: '2',          // Basic/Standard/Premium comparisons after the ballpark = hot
+  est_hot_toggles: '2',          // Essential/Premium/Luxe comparisons after the ballpark = hot
   est_warm_active_sec: '60',
   est_warm_answer_pct: '60',     // answered this much of the questions in one session = warm
   est_hot_fade_days: '3',
@@ -490,7 +490,7 @@ function clientText(bp, a) {
     ? `\n\nThat does not include the ${bp.exc.map(e => e.split(' — ')[0].toLowerCase()).join(' or the ')}. We need to see ${bp.exc.length > 1 ? 'those' : 'that'} on site before we can put a number on ${bp.exc.length > 1 ? 'them' : 'it'}.`
     : '';
   return { headline: `Based on what you have told us, the ${scope} usually lands between $${bp.incLo.toLocaleString()} and $${bp.incHi.toLocaleString()}.`,
-    body: `That is including GST, at Basic finishes on the low side and Premium on the high side.${excl}\n\nIt is a ballpark from your answers, subject to the site visit, final measurements and which finishes you choose. Does that sound about right for you?` };
+    body: `That is including GST, at Essential finishes on the low side and Luxe on the high side.${excl}\n\nIt is a ballpark from your answers, subject to the site visit, final measurements and which finishes you choose. Does that sound about right for you?` };
 }
 
 // The fork after the ballpark. "Yes, that works" and "lower than I expected" go on to book a
@@ -553,7 +553,7 @@ async function sendBallparkEmail(l, bp, a, version) {
   const excRows = (bp.exc || []).map(e => `<tr><td style="padding:5px 0;border-bottom:1px solid #E4E7EC;color:#8A8A8A;">— ${esc(e.split(' — ')[0])}</td><td style="padding:5px 0;border-bottom:1px solid #E4E7EC;text-align:right;color:#8A8A8A;">${esc(e.split(' — ')[1] || 'checked on site')}</td></tr>`).join('');
   const range = (!bp.decline && !bp.tooUnknown)
     ? `<div style="background:#0B1220;color:#fff;border-radius:12px;padding:18px 20px;margin:0 0 16px;"><div style="font-size:10px;letter-spacing:2px;text-transform:uppercase;color:#9fb3e8;font-weight:800;">Your ballpark</div>
-       <div style="font-size:28px;font-weight:800;margin:4px 0 2px;">$${bp.incLo.toLocaleString()} <span style="color:#7FA3FF;">to</span> $${bp.incHi.toLocaleString()}</div><div style="font-size:12px;color:#c9d3ee;">Including GST. Basic finishes to Premium finishes.</div></div>` : '';
+       <div style="font-size:28px;font-weight:800;margin:4px 0 2px;">$${bp.incLo.toLocaleString()} <span style="color:#7FA3FF;">to</span> $${bp.incHi.toLocaleString()}</div><div style="font-size:12px;color:#c9d3ee;">Including GST. Essential finishes to Luxe finishes.</div></div>` : '';
   const fit = isFit(a.priceReaction, bp);
   const next = fit
     ? `<p style="margin:0 0 14px;"><b>What happens next.</b> A site visit on a Friday, then an itemised quote within 48 hours of it. ${sample ? `<a href="${esc(sample)}" style="color:#1E5BFF;font-weight:700;">Here is a sample quote</a> from another job so you know what to expect.` : ''}</p>
