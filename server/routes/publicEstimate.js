@@ -79,10 +79,14 @@ router.post('/start', async (req, res) => {
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .run(id, name, phone, email, '', 'Our website', `${ref} · RESIDENTIAL enquiry via the online estimator`, 'New', 'call1',
           sydneyParts().ymd, '', suburb, JSON.stringify({ _prefill: { source: 'Our website', name, phone, email, suburb, enquiry_ref: ref, audience: 'residential', confirmed: {} } }), 'website', ref);
-      try { require('../utils/marketing').captureAttribution(id, { utm: b.utm, gclid: b.gclid, fbclid: b.fbclid }); } catch (e) {}
+      try { require('../utils/marketing').captureAttribution(id, { utm: b.utm, gclid: b.gclid, fbclid: b.fbclid }); } catch (e) { console.log('[attribution] estimator lead', id, 'failed:', e.message); }
       l = db.prepare('SELECT * FROM leads WHERE id=?').get(id);
       try { require('../utils/push').notify({ title: `New estimator enquiry: ${name}`, body: [suburb, phone].filter(Boolean).join(' · ') + ` · ${ref}`, url: '/admin/?lead=' + id, tag: 'lead-' + id }).catch(() => {}); } catch (e) {}
-    } else if (phone && !l.phone) db.prepare('UPDATE leads SET phone=? WHERE id=?').run(phone, l.id);
+    } else {
+      if (phone && !l.phone) db.prepare('UPDATE leads SET phone=? WHERE id=?').run(phone, l.id);
+      // Same person back within 30 days through an ad: tag the existing enquiry if it has no channel yet.
+      try { require('../utils/marketing').captureAttribution(l.id, { utm: b.utm, gclid: b.gclid, fbclid: b.fbclid }); } catch (e) { console.log('[attribution] estimator lead', l.id, 'failed:', e.message); }
+    }
     const r = await EST.invite(l.id, { reason: l.est_invited_at ? 'resend' : 'new' });
     res.json({ ok: true, email: mask(email), sent: r.ok });
   } catch (e) {
@@ -109,13 +113,14 @@ router.post('/start-now', async (req, res) => {
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .run(id, name, phone, email, address, 'Our website', `${ref} · RESIDENTIAL enquiry via the online estimate page`, 'New', 'call1',
           sydneyParts().ymd, '', suburb, JSON.stringify({ _prefill: { source: 'Our website', name, phone, email, suburb, address, enquiry_ref: ref, audience: 'residential', confirmed: {} } }), 'website', ref);
-      try { require('../utils/marketing').captureAttribution(id, { utm: b.utm, gclid: b.gclid, fbclid: b.fbclid }); } catch (e) {}
+      try { require('../utils/marketing').captureAttribution(id, { utm: b.utm, gclid: b.gclid, fbclid: b.fbclid }); } catch (e) { console.log('[attribution] estimator lead', id, 'failed:', e.message); }
       l = db.prepare('SELECT * FROM leads WHERE id=?').get(id);
       try { require('../utils/push').notify({ title: `New website enquiry: ${name}`, body: [suburb, phone].filter(Boolean).join(' · ') + ` · ${ref} · started the online estimate`, url: '/admin/?lead=' + id, tag: 'lead-' + id }).catch(() => {}); } catch (e) {}
     } else {
       if (phone && !l.phone) db.prepare('UPDATE leads SET phone=? WHERE id=?').run(phone, l.id);
       if (address && !l.address) db.prepare('UPDATE leads SET address=? WHERE id=?').run(address, l.id);
       if (suburb && !l.suburb) db.prepare('UPDATE leads SET suburb=? WHERE id=?').run(suburb, l.id);
+      try { require('../utils/marketing').captureAttribution(l.id, { utm: b.utm, gclid: b.gclid, fbclid: b.fbclid }); } catch (e) { console.log('[attribution] estimator lead', l.id, 'failed:', e.message); }
     }
     const r = await EST.invite(l.id, { reason: l.est_invited_at ? 'resend' : 'new' });
     res.json({ ok: true, email: mask(email), sent: r.ok });

@@ -247,9 +247,10 @@ function captureAttribution(leadId, b = {}) {
   let channel = null;
   if (fbclid || /facebook|instagram|meta|^fb$|^ig$/.test(src)) channel = 'meta';
   else if (gclid || (/google/.test(src) && /cpc|ppc|paid|ads/.test(med))) channel = 'google';
+  const adRef = clip(utm.utm_content, 80);
   if (!clickId && !campaign && !channel) return null;
-  db.prepare('UPDATE leads SET click_id=COALESCE(click_id, ?), campaign_ref=COALESCE(campaign_ref, ?), channel=COALESCE(?, channel) WHERE id=?')
-    .run(clickId, campaign, channel, leadId);
+  db.prepare('UPDATE leads SET click_id=COALESCE(click_id, ?), campaign_ref=COALESCE(campaign_ref, ?), ad_ref=COALESCE(ad_ref, ?), channel=COALESCE(?, channel) WHERE id=?')
+    .run(clickId, campaign, adRef, channel, leadId);
   // Make it visible on the lead itself: an enquiry that arrived through the website from
   // an ad reads "Google Ads" / "Facebook Ads", not "Our website", with the campaign in
   // the first line of the notes.
@@ -257,8 +258,23 @@ function captureAttribution(leadId, b = {}) {
     const l = db.prepare('SELECT source, notes FROM leads WHERE id=?').get(leadId);
     const label = channel === 'google' ? 'Google Ads' : (/instagram|^ig$/.test(src) ? 'Instagram Ads' : 'Facebook Ads');
     const camp = campaign ? (db.prepare('SELECT name FROM ad_campaigns WHERE platform=? AND campaign_id=?').get(channel, campaign) || {}).name || campaign : null;
-    const line = `Came from: ${label}${camp ? ' · ' + camp : ''}${utm.utm_term ? ' · searched "' + clip(utm.utm_term, 80) + '"' : ''} (via the website)`;
-    if (l && /^(our website|website)?$/i.test(l.source || '')) db.prepare('UPDATE leads SET source=?, notes=? WHERE id=?').run(label, line + '\n' + (l.notes || ''), leadId);
+    // "ad-c" → "Ad C"; anything else is shown as tagged.
+    const ad = adRef ? (/^ad[-_ ]?([a-z0-9]+)$/i.test(adRef) ? 'Ad ' + adRef.replace(/^ad[-_ ]?/i, '').toUpperCase() : adRef) : null;
+    const line = `Came from: ${label}${camp ? ' · ' + camp : ''}${ad ? ' · ' + ad : ''}${utm.utm_term ? ' · searched "' + clip(utm.utm_term, 80) + '"' : ''} (via the website)`;
+    const shown = label + (ad ? ' · ' + ad : '');
+    if (l && /^(our website|website)?$/i.test(l.source || '')) {
+      db.prepare('UPDATE leads SET source=?, notes=? WHERE id=?').run(shown, line + '\n' + (l.notes || ''), leadId);
+      // The call script reads the source from the saved prefill, so it would still say
+      // "Our website" — keep it in step.
+      try {
+        const row = db.prepare('SELECT call_answers FROM leads WHERE id=?').get(leadId);
+        const a = JSON.parse((row && row.call_answers) || '{}');
+        if (a._prefill && /^(our website|website)?$/i.test(a._prefill.source || '')) {
+          a._prefill.source = shown;
+          db.prepare('UPDATE leads SET call_answers=? WHERE id=?').run(JSON.stringify(a), leadId);
+        }
+      } catch (e) { console.log('[attribution] prefill update failed:', e.message); }
+    }
   }
   return { channel, campaign, clickId };
 }

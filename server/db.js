@@ -479,6 +479,7 @@ CREATE INDEX IF NOT EXISTS idx_tl_items_quote ON timeline_items(quote_id);
 `);
 addColumn('leads','channel','TEXT');          // meta | google | hipages | direct | referral | other — set by marketing.attribution
 addColumn('leads','campaign_ref','TEXT');     // platform campaign id or UTM campaign the enquiry arrived with
+addColumn('leads','ad_ref','TEXT');           // which ad: utm_content the enquiry arrived with (e.g. ad-c)
 addColumn('leads','click_id','TEXT');         // gclid / fbclid when the website form passed one
 addColumn('leads','est_invited_at','TEXT');
 db.exec(`CREATE TABLE IF NOT EXISTS estimate_events (
