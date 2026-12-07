@@ -60,10 +60,36 @@ const order = (a, b) => a.visit_date.localeCompare(b.visit_date)
   || String(a.suburb || '').localeCompare(String(b.suburb || ''));
 const SQL = `SELECT v.*, l.name, l.suburb, l.address, l.phone, l.email FROM site_visits v LEFT JOIN leads l ON l.id=v.lead_id`;
 
+// A closed or lost lead has no site visit. Whatever closed it (the close button, a lost quote,
+// the call script, "not a fit"), any visit still booked for today or later is cancelled, with a
+// note on the lead. 8 Dec 2026: a client booked a Friday through the estimator, the enquiry was
+// closed as not enough detail, and the visit stayed on the calendar.
+// Past visits are history and are left alone. Reopening a lead does not bring the visit back:
+// it is booked again, on whatever day then suits.
+function cancelForClosed() {
+  let n = 0;
+  try {
+    const today = sydneyParts().ymd;
+    const rows = db.prepare(`SELECT v.id, v.lead_id, v.visit_date, v.note, v.win_sent_at, l.name FROM site_visits v JOIN leads l ON l.id=v.lead_id
+      WHERE v.status='booked' AND v.visit_date >= ? AND l.status='Lost'`).all(today);
+    for (const v of rows) {
+      db.prepare("UPDATE site_visits SET status='cancelled', note=?, updated_at=datetime('now') WHERE id=?")
+        .run([v.note, 'Cancelled automatically: the enquiry was closed'].filter(Boolean).join(' · '), v.id);
+      db.prepare('INSERT INTO lead_messages (id,lead_id,channel,stage,sent_by,outcome,note) VALUES (?,?,?,?,?,?,?)')
+        .run(newId(), v.lead_id, 'note', 'closeout', 'auto', 'logged',
+          `Site visit on ${niceDay(v.visit_date)} cancelled because the enquiry was closed${v.win_sent_at ? '. The client had already been sent an arrival window: let them know we are not coming' : ''}`);
+      console.log(`[visits] cancelled the ${v.visit_date} visit for ${v.name}: enquiry closed`);
+      n++;
+    }
+  } catch (e) { console.error('[visits] cancelForClosed:', e.message); }
+  return n;
+}
+
 // The next visit day and whether its times are due. Due = from midday the day before
 // (Thursday, for the usual Friday visits) until the visits are done, while any client
 // has not been sent their window.
 function lockin(now = new Date()) {
+  cancelForClosed();
   const { ymd, hour } = sydneyParts(now);
   const next = db.prepare("SELECT MIN(visit_date) d FROM site_visits WHERE status='booked' AND visit_date >= ? AND lead_id IS NOT NULL").get(ymd).d;
   if (!next) return { date: null, visits: [], open: 0, due: false };
@@ -139,6 +165,6 @@ async function tick() {
   try { await require('./push').notify({ title: slot === 12 ? `Lock in ${L.label.split(' ')[0]}'s site visit times` : `Still to do: ${L.open} site visit time${L.open === 1 ? '' : 's'} not sent`,
     body: `${L.open} of ${L.total} client${L.total === 1 ? '' : 's'} waiting on an arrival window for ${L.label}. Set the route and send them.`, url: '/admin/?tab=leads&view=calendar', tag: 'lockin-' + L.date }); } catch (e) {}
 }
-function start() { setInterval(() => { tick().catch(e => console.error('[visits]', e.message)); }, 5 * 60e3).unref(); }
+function start() { setTimeout(cancelForClosed, 15000).unref(); setInterval(() => { tick().catch(e => console.error('[visits]', e.message)); }, 5 * 60e3).unref(); }
 
-module.exports = { lockin, save, sendWindow, tick, start, row, order, SQL, TIMES, PREFS, cleanPref, prefWord, timeKey, niceDay };
+module.exports = { cancelForClosed, lockin, save, sendWindow, tick, start, row, order, SQL, TIMES, PREFS, cleanPref, prefWord, timeKey, niceDay };

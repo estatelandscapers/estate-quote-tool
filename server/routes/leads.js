@@ -90,7 +90,12 @@ function view(l) {
     // The lead row points at the first quote made for it. What the team wants to open is the
     // newest revision of that quote, so the number, status and the button all use that one.
     ...(() => { let n = null; try { n = q ? latestRevision(q) : null; } catch (e) {} n = n || q;
-      return { quoteId: l.quote_id, latestQuoteId: n ? n.id : l.quote_id, quoteNumber: n ? n.quote_number : null, quoteStatus: n ? n.status : null }; })(),
+      // Link behaviour follows the quote the client currently holds: the newest revision, or
+      // while that one is still an unsent draft, the newest revision that was sent. Same rule
+      // as the board card, so the two never show different quotes.
+      let bq = n; try { if (n && !n.sent_at) bq = db.prepare('SELECT * FROM quotes WHERE parent_number=? AND sent_at IS NOT NULL ORDER BY created_at DESC LIMIT 1').get(n.parent_number) || n; } catch (e) {}
+      return { quoteId: l.quote_id, latestQuoteId: n ? n.id : l.quote_id, behaviourQuoteId: bq ? bq.id : l.quote_id, behaviourQuoteNumber: bq ? bq.quote_number : null,
+        quoteNumber: n ? n.quote_number : null, quoteStatus: n ? n.status : null }; })(),
     quoteMissing: !!(l.quote_id && !q),
     createdAt: l.created_at };
 }
@@ -612,6 +617,7 @@ router.get('/:id/answers', (req, res) => {
 const VISITS = require('../utils/visits');
 
 router.get('/calendar', (req, res) => {
+  VISITS.cancelForClosed();
   const from = req.query.from || new Date().toISOString().slice(0, 8) + '01';
   const to = req.query.to || (() => { const d = new Date(from); d.setMonth(d.getMonth() + 1); return d.toISOString().slice(0, 10); })();
   const rows = db.prepare(`SELECT v.*, l.name, l.suburb, l.address, l.phone, l.email, q.quote_number

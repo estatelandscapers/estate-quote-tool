@@ -1957,7 +1957,7 @@ async function leadConsole(v) {
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <button class="btn btn-ghost btn-sm" id="backLeads">← All leads</button>
         ${l.phone ? `<a class="btn btn-blue btn-sm" href="${telHref(l.phone)}" style="text-decoration:none;">📞 Call ${esc(l.phone)}</a>` : ''}
-        ${l.quoteNumber ? `<button class="btn btn-ghost btn-sm" id="goQuote">Quote ${esc(l.quoteNumber)}</button><button class="btn btn-ghost btn-sm" id="leadBehaviour" title="How the client has used their quote link">Link behaviour</button>`
+        ${l.quoteNumber ? `<button class="btn btn-ghost btn-sm" id="goQuote">Quote ${esc(l.quoteNumber)}</button><button class="btn btn-ghost btn-sm" id="leadBehaviour" title="How the client has used the link for quote ${esc(l.behaviourQuoteNumber || l.quoteNumber)}, the one they currently hold">Link behaviour</button>`
           : '<button class="btn btn-blue btn-sm" id="toQuote">→ Convert to quote</button>'}
       </div></div>
     <div class="rule"></div>
@@ -2068,7 +2068,7 @@ async function leadConsole(v) {
     body.querySelector('.tlShort').style.display = more ? 'none' : '';
     body.querySelector('.tlFull').style.display = more ? '' : 'none';
   });
-  const lb = $('#leadBehaviour'); if (lb) lb.addEventListener('click', () => openBehaviour(l.quoteId));
+  const lb = $('#leadBehaviour'); if (lb) lb.addEventListener('click', () => openBehaviour(l.behaviourQuoteId || l.latestQuoteId || l.quoteId));
   const gq = $('#goQuote'); if (gq) gq.addEventListener('click', () => { state.tab = 'quotes'; state.quoteId = l.latestQuoteId || l.quoteId; state.leadId = null; shell(); });
   const tq = $('#toQuote'); if (tq) tq.addEventListener('click', () => convertDialog(l, async fromQuoteId => {
     const r = await api('/leads/' + l.id + '/convert', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fromQuoteId ? { fromQuoteId } : {}) });
