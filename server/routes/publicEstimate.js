@@ -102,15 +102,15 @@ router.post('/start', async (req, res) => {
 // Creates (or reuses) the lead and sends the code email now, not on the usual delay, because
 // the client is sitting on the page waiting to type it. The code is the gate: it proves the
 // email is real before any time is spent on the enquiry.
-// An Australian mobile: 04 and eight more digits. Tidies spaces, dashes and +61 to
-// 04XXXXXXXX; returns '' when it is not one. The website checks first; this is the backstop,
+// An Australian phone number, 10 digits: a mobile (04) or a landline with area code
+// (02, 03, 07, 08). Tidies spaces, dashes and +61 to 0XXXXXXXXX; returns '' when it is not one. The website checks first; this is the backstop,
 // so a random number can never reach the lead list or be texted a code.
 function mobile(v) {
   let d = String(v || '').replace(/\D/g, '');
-  if (/^614\d{8}$/.test(d)) d = '0' + d.slice(2); else if (/^6104\d{8}$/.test(d)) d = d.slice(2);
-  return /^04\d{8}$/.test(d) ? d : '';
+  if (/^61[23478]\d{8}$/.test(d)) d = '0' + d.slice(2); else if (/^610[23478]\d{8}$/.test(d)) d = d.slice(2);
+  return /^0[23478]\d{8}$/.test(d) ? d : '';
 }
-const MOBILE_MSG = 'Please enter a valid Australian mobile number: 10 digits starting with 04, for example 0412 345 678.';
+const MOBILE_MSG = 'Please enter a valid Australian phone number: 10 digits, a mobile starting with 04 (for example 0412 345 678) or a landline with its area code (for example 02 9876 5432).';
 
 router.post('/start-now', async (req, res) => {
   try {
