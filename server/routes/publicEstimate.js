@@ -69,7 +69,10 @@ router.post('/start', async (req, res) => {
     const b = req.body || {}, ip = ipOf(req);
     if (clean(b.website)) return res.json({ ok: true, email: mask(b.email) });     // honeypot
     if (limited(ip, 5)) return res.status(429).json({ error: 'Too many requests. Please try again later, or email enquiry@estatelandscapers.com.au.' });
-    const name = clean(b.name, 120), email = clean(b.email, 160).toLowerCase(), phone = clean(b.phone, 40), suburb = clean(b.suburb, 80);
+    let phone = clean(b.phone, 40);
+    if (phone && !mobile(phone)) return res.status(400).json({ error: MOBILE_MSG });
+    if (phone) phone = mobile(phone);
+    const name = clean(b.name, 120), email = clean(b.email, 160).toLowerCase(), suburb = clean(b.suburb, 80);
     if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Your name and a valid email address are needed. The code is emailed to you.' });
     // Same person, same month: reuse the lead and resend the code rather than making a twin.
     let l = db.prepare("SELECT * FROM leads WHERE lower(email)=? AND status NOT IN ('Won','Lost') AND created_at > datetime('now','-30 days') ORDER BY created_at DESC LIMIT 1").get(email);
@@ -99,13 +102,26 @@ router.post('/start', async (req, res) => {
 // Creates (or reuses) the lead and sends the code email now, not on the usual delay, because
 // the client is sitting on the page waiting to type it. The code is the gate: it proves the
 // email is real before any time is spent on the enquiry.
+// An Australian mobile: 04 and eight more digits. Tidies spaces, dashes and +61 to
+// 04XXXXXXXX; returns '' when it is not one. The website checks first; this is the backstop,
+// so a random number can never reach the lead list or be texted a code.
+function mobile(v) {
+  let d = String(v || '').replace(/\D/g, '');
+  if (/^614\d{8}$/.test(d)) d = '0' + d.slice(2); else if (/^6104\d{8}$/.test(d)) d = d.slice(2);
+  return /^04\d{8}$/.test(d) ? d : '';
+}
+const MOBILE_MSG = 'Please enter a valid Australian mobile number: 10 digits starting with 04, for example 0412 345 678.';
+
 router.post('/start-now', async (req, res) => {
   try {
     const b = req.body || {}, ip = ipOf(req);
     if (clean(b.website)) return res.json({ ok: true, email: mask(b.email) });     // honeypot
     if (limited(ip, 8)) return res.status(429).json({ error: 'Too many requests. Please try again later, or email enquiry@estatelandscapers.com.au.' });
-    const name = clean(b.name, 120), email = clean(b.email, 160).toLowerCase(), phone = clean(b.phone, 40), suburb = clean(b.suburb, 80), address = clean(b.address, 200);
+    let phone = clean(b.phone, 40);
+    const name = clean(b.name, 120), email = clean(b.email, 160).toLowerCase(), suburb = clean(b.suburb, 80), address = clean(b.address, 200);
     if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !phone || !suburb) return res.status(400).json({ error: 'Your name, phone, a valid email and your suburb are needed so we can save your answers and call you back.' });
+    if (!mobile(phone)) return res.status(400).json({ error: MOBILE_MSG });
+    phone = mobile(phone);
     let l = db.prepare("SELECT * FROM leads WHERE lower(email)=? AND status NOT IN ('Won','Lost') AND created_at > datetime('now','-30 days') ORDER BY created_at DESC LIMIT 1").get(email);
     if (!l) {
       const id = newId(), ref = nextRef();
