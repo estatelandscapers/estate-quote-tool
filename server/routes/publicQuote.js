@@ -64,7 +64,11 @@ function acceptedTotals(q) {
 function clientView(q) {
   // An internal preview of an unsent quote shows what the Pricing sheet says now.
   try { require('../utils/pricing').syncDraftLocks(q); } catch (e) {}
-  const laterRev = db.prepare('SELECT COUNT(*) n FROM quotes WHERE parent_number=? AND created_at > ?').get(q.parent_number, q.created_at).n;
+  // A quote becomes an "earlier version" only once a newer revision has actually gone to the
+  // client (sent, opened or signed). While the newer one is still a draft on our side, this
+  // one is the client's current quote and stays fully live.
+  const newer = newerIssued(q);
+  const laterRev = newer ? 1 : 0;
   const validUntil = new Date(new Date(q.quote_date).getTime() + q.validity_days * 86400000);
   const expired = !q.is_sample && Date.now() > validUntil.getTime() && q.status !== 'accepted';
 
@@ -110,7 +114,8 @@ function clientView(q) {
   return {
     quoteNumber: q.quote_number, projectTitle: q.project_title, client: q.client_name, address: q.address,
     date: q.quote_date, validUntil: validUntil.toISOString().slice(0, 10), validityDays: q.validity_days,
-    expired, superseded: laterRev > 0, isSample: !!q.is_sample,
+    // An earlier version stays readable on its own link, read-only, and points at the current one.
+    expired, superseded: laterRev > 0, current: newer ? { quoteNumber: newer.quote_number, url: '/q/' + newer.token } : null, isSample: !!q.is_sample,
     defaultPackage: q.default_package, status: q.status, acceptedPackage: q.accepted_package, clientEmail: q.client_email || '',
     mixed: (() => { try { const c = costQuote(q); return c.mixed ? { base: c.base, changes: c.changes.map(x => ({ code: x.code, name: x.name, to: x.to, delta: Math.round(x.delta), up: x.up })), sellExGst: Math.round(c.selected.sell) } : null; } catch { return null; } })(),
     paymentScheduleText: settingGet(q.payment_schedule === 'small' ? 'pay_sched_small' : 'pay_sched_standard'),
@@ -136,6 +141,12 @@ function clientView(q) {
 
 // The quote can be switched off without being deleted — the client gets a "call us"
 // page instead of the price, and the same link works again when it's switched back on.
+// The newest revision of this job that has reached the client and is later than `q`.
+function newerIssued(q) {
+  return db.prepare(`SELECT quote_number, token FROM quotes WHERE parent_number=? AND created_at > ? AND COALESCE(is_sample,0)=0
+    AND (sent_at IS NOT NULL OR status IN ('viewed','accepted')) ORDER BY created_at DESC, quote_number DESC LIMIT 1`).get(q.parent_number, q.created_at) || null;
+}
+
 router.get('/:token', (req, res) => {
   const q = getQ(req.params.token);
   if (!q) return res.status(404).json({ error: 'Quote not found' });
@@ -233,6 +244,8 @@ router.post('/:token/sign', async (req, res) => {
   const { tier, name, signature, email, consent } = req.body || {};
   if (!['Basic', 'Standard', 'Premium'].includes(tier)) return res.status(400).json({ error: 'Bad tier' });
   if (!name || !name.trim()) return res.status(400).json({ error: 'Name required' });
+  // An earlier version can be read but never signed: only the current quote can be accepted.
+  { const nw = newerIssued(q); if (nw) return res.status(409).json({ error: `This is an earlier version. Quote ${nw.quote_number} has replaced it. Please open your current quote to accept.`, current: '/q/' + nw.token }); }
   // Both statements must have been ticked. The wording is stored verbatim so the record
   // shows exactly what the signer agreed to, not what the page says today.
   const consentText = Array.isArray(consent) ? consent.map(s => String(s).trim()).filter(Boolean) : [];

@@ -1223,3 +1223,10 @@ th{border-bottom-width:1px;}
 .lead .nm .val.was{text-decoration:line-through;font-weight:500;}
 .chip.revchip{background:var(--warn-soft);color:var(--warn-ink);} .chip.closechip{background:var(--blue-soft);color:var(--blue-deep);}
 :root[data-theme="dark"] .closebar b,:root[data-theme="dark"] .revbar.act>div>b,:root[data-theme="dark"] .chip.closechip{color:#9DB8FF;}
+
+/* ---- v59: every version of a quote, from the quote page ---- */
+.verbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:12px;}
+.ver{display:inline-flex;gap:6px;align-items:baseline;border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:var(--card);}
+.ver.on{border-color:var(--blue);background:var(--blue-soft);}
+.verb{border:0;background:none;padding:0;font:inherit;font-weight:700;color:inherit;cursor:pointer;font-variant-numeric:tabular-nums;}
+.ver em{font-style:normal;font-size:10.5px;color:var(--grey);} .ver a{font-size:11px;}

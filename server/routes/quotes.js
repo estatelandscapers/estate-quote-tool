@@ -250,6 +250,10 @@ function fullQuote(q) {
   const laterRev = db.prepare('SELECT COUNT(*) n FROM quotes WHERE parent_number=? AND created_at > ?').get(q.parent_number, q.created_at).n;
   return {
     id: q.id, token: q.token, parentNumber: q.parent_number, quoteNumber: q.quote_number, isSample: !!q.is_sample,
+    // Every revision of this job, oldest first, so any of them can be opened here or seen
+    // exactly as the client sees it on its own link.
+    family: db.prepare("SELECT id, token, quote_number, quote_date, created_at, sent_at, status FROM quotes WHERE parent_number=? AND COALESCE(is_sample,0)=0 ORDER BY created_at, quote_number").all(q.parent_number)
+      .map(r => ({ id: r.id, token: r.token, quoteNumber: r.quote_number, date: r.quote_date || String(r.created_at || '').slice(0, 10), sent: !!r.sent_at || ['viewed', 'accepted'].includes(r.status), accepted: r.status === 'accepted' })),
     projectTitle: q.project_title, client: q.client_name, clientEmail: q.client_email, address: q.address,
     date: q.quote_date, validityDays: q.validity_days, defaultPackage: q.default_package,
     paymentSchedule: q.payment_schedule, siteNotes: q.site_notes, specialClauses: q.special_clauses,

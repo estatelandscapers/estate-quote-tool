@@ -26,7 +26,8 @@
     if (d.error) { root.innerHTML = smsg('Quote not found', 'This link may be incorrect. Please contact us on the number in your email.'); return; }
     D = d; tier = d.defaultPackage || 'Standard';
     if (d.linkOff) { root.innerHTML = offPage(d); return; }
-    if (d.superseded) { root.innerHTML = smsg('This quote has been updated', 'A newer version of this proposal has been issued. Please use the most recent link we sent you, or contact us.', true); return; }
+    // An earlier version stays readable, without the accept step, and points to the current quote.
+    if (d.superseded) { render(); startTracking(); return; }
     if (d.expired) { root.innerHTML = smsg('This quote has expired', `This proposal was valid for ${d.validityDays} days. Contact us and we'll be happy to refresh it for you.`, true); return; }
     render();
     startTracking();
@@ -183,9 +184,10 @@
 
     const sampleBanner = D.isSample ? `<div style="background:#FFF4E5;border-bottom:2px solid #E08600;color:#5a3a00;padding:12px 16px;font-size:14px;line-height:1.45;">
         <b>Sample quote — for illustration.</b> This is an example job, not your quote. Prices are indicative only. Try the Essential, Premium and Luxe packages to see how the scope and price change — your own quote will arrive the same way.</div>` : '';
+    const earlierBanner = D.superseded ? `<div class="earlier-bar"><div>${D.status === 'accepted' ? `<b>This is the version you signed.</b> ${D.current ? `Quote ${esc(D.current.quoteNumber)} has been issued since.` : 'A newer version has been issued since.'} This one is shown here for reference.` : `<b>This is an earlier version of your quote.</b> ${D.current ? `Quote ${esc(D.current.quoteNumber)} has replaced it.` : 'A newer version has replaced it.'} It is shown here for reference only and cannot be accepted.`}</div>${D.current ? `<a class="btn btn-blue" href="${esc(D.current.url)}">View your current quote &rarr;</a>` : ''}</div>` : '';
     root.innerHTML = `
     <div class="frame" oncontextmenu="return false">
-      ${sampleBanner}
+      ${sampleBanner}${earlierBanner}
       <div class="hero">
         <img class="logo-full" src="/assets/logo-full.png" alt="Estate Landscapers">
         <div class="eyebrow">${heading}</div>
@@ -216,7 +218,7 @@
       ${trustBarHtml(D)}
       <div class="total-card" id="totalCard"></div>
       <div class="pay"><b>Payment schedule</b><br>${esc(D.paymentScheduleText || '')}</div>
-      ${accepted ? '' : D.isSample ? `<div class="cta-wrap"><div class="cta-sub" style="font-size:14px;"><b>This sample can't be accepted.</b> When your own quote arrives, this is where you'll choose a package and sign.</div></div>`
+      ${accepted ? '' : D.superseded ? `<div class="cta-wrap"><div class="cta-sub" style="font-size:14px;"><b>This earlier version is for reference only.</b> To go ahead, accept your current quote.</div>${D.current ? `<a class="btn btn-blue" style="margin-top:10px;display:inline-block;text-decoration:none;" href="${esc(D.current.url)}">View quote ${esc(D.current.quoteNumber)} &rarr;</a>` : ''}</div>` : D.isSample ? `<div class="cta-wrap"><div class="cta-sub" style="font-size:14px;"><b>This sample can't be accepted.</b> When your own quote arrives, this is where you'll choose a package and sign.</div></div>`
         : `<div class="cta-wrap"><button class="btn btn-blue" id="acceptBtn">Accept <span id="acceptTier">${tl(tier)}</span> package &amp; review contract &rarr;</button>
         <div class="cta-sub">You'll review the full contract, warranty and your protections before signing.</div></div>`}
       <footer>${esc(c.tagline || 'Integrity. Precision. Value.')}</footer>

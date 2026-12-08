@@ -1,0 +1,10 @@
+# Earlier versions of a quote (v59)
+
+- Every revision keeps its own client link for good.
+- A link turns into an "earlier version" only once a newer revision has reached the client
+  (sent, opened or signed). While the newer revision is still a draft, the client's link is
+  unchanged and can still be signed.
+- An earlier version opens read-only: a banner at the top links to the current quote, there is
+  no accept button, and the server refuses a signature on it.
+- Staff: the quote page lists every version. Tap a number to open it in the tool, or
+  "as client" to see exactly what the client sees on that link.

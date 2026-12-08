@@ -2717,6 +2717,7 @@ async function quoteEditor(v) {
       <div style="display:flex;gap:8px;justify-content:flex-end;"><button class="btn btn-ghost" id="wonCancel">Cancel</button><button class="btn btn-blue" id="wonSave" style="background:var(--green);border-color:var(--green);">Mark as won</button></div>
     </div>
     <div class="linkbar"><span>🔗 Live link:</span><input id="linkInput" readonly value="${esc(link)}"><button class="btn btn-blue btn-sm" id="copyLink">Copy</button><a class="btn btn-ghost btn-sm" href="${esc(link)}" target="_blank">Preview</a></div>
+    ${(q.family || []).length > 1 ? `<div class="verbar"><span>Versions:</span>${q.family.map(f => `<span class="ver ${f.id === q.id ? 'on' : ''}"><button type="button" class="verb" data-ver="${esc(f.id)}" title="Open this version here">${esc(f.quoteNumber)}</button><em>${f.accepted ? 'signed' : f.sent ? 'sent' : 'draft'}</em><a href="/q/${esc(f.token)}" target="_blank" rel="noopener" title="Open this version exactly as the client sees it on its own link">as client</a></span>`).join('')}<span class="muted">An earlier version stays open to the client, read-only, with a link to the current one.</span></div>` : ''}
   </div>
 
   <div class="card">
@@ -2888,6 +2889,7 @@ async function quoteEditor(v) {
   });
   const lq = $('#lostQuote'); if (lq) lq.addEventListener('click', () => markLost(q.id, () => { state.quoteId = null; state.tab = 'quotes'; shell(); }));
   leadFilesPanel(null, { box: $('#quoteFiles'), quoteId: q.id });
+  $$('.verb[data-ver]').forEach(b => b.addEventListener('click', () => { if (b.dataset.ver === q.id) return; state.quoteId = b.dataset.ver; state.scrollY = 0; quoteEditor(v); }));
   // On hold: the button, and a banner when this job is already held.
   const hq = $('#holdQuote');
   if (hq) {
