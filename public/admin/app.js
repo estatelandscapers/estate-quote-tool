@@ -9,6 +9,8 @@ const api = (p, opts) => {
     if (r.status === 401) { location.href = '/admin/login.html'; return {}; }
     const t = await r.text();
     let d; try { d = t ? JSON.parse(t) : {}; } catch { d = {}; }
+    // Signed in, but the login must be secured first (starter password, or no email): show that screen.
+    if (r.status === 403 && d && d.secure && !p.startsWith('/auth/')) { location.reload(); return {}; }
     if (!r.ok && !d.error) d.error = `Request failed (${r.status})`;
     return d;
   });
@@ -129,8 +131,11 @@ const isAdmin = () => USER && USER.role === 'admin';
 async function boot() {
   USER = await api('/auth/me');
   if (!USER || !USER.role) return; // redirected
+  // A login on a starter password, or with nowhere to send codes, gets one screen and nothing else.
+  if (USER.mustChange || USER.needsEmail) return secGate(USER);
   const deep = /[?&](lead|tab)=/.test(location.search);   // a notification link goes straight in
   shell();
+  if (typeof secNudge === 'function') secNudge();
   if (!deep && typeof osWelcome === 'function') osWelcome();
 }
 // ---- v21: side drawer, link signal, behaviour record ---------------------------------
@@ -301,6 +306,7 @@ function shell() {
           <div class="who"><b>${esc(USER.name)}</b><span class="tag ${isAdmin() ? 'tag-accepted' : 'tag-draft'}">${isAdmin() ? 'Admin' : 'Estimator'}</span></div>
           <div class="acctrow"><span>Appearance</span><div class="themeseg" id="themeSeg" role="group" aria-label="Appearance — your choice on this device, separate from the phone's setting"><i class="thumb" aria-hidden="true"></i><button data-m="light" title="Light">Light</button><button data-m="dark" title="Dark — dark grey, best on LCD screens">Dark</button><button data-m="amoled" title="AMOLED — true black, best on OLED screens">AMOLED</button></div></div>
           <div class="acctrow"><span>Lead notifications</span><button class="btn btn-ghost btn-sm" id="bell" title="Lead notifications on this device">🔔</button></div>
+          <div class="acctrow"><span>Password, passkeys, codes</span><button class="btn btn-ghost btn-sm" id="myLogin">My login</button></div>
           <div class="acctrow"><span></span><button class="btn btn-ghost btn-sm" id="signout">Sign out</button></div>
         </div>
       </div>
@@ -335,6 +341,7 @@ function shell() {
     });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') { document.body.classList.remove('launch'); document.querySelectorAll('.acct.open, #setupGrp.open').forEach(x => x.classList.remove('open')); } });
   }
+  $('#myLogin').addEventListener('click', () => { $('.acct').classList.remove('open'); secPanel(); });
   $('#signout').addEventListener('click', async () => { await api('/auth/logout', { method: 'POST' }); location.href = '/admin/login.html'; });
   // Appearance: Light, Dark (grey, LCD) or AMOLED (true black). An explicit per-device
   // choice, never the phone's system setting. index.html applies it before first paint.
@@ -4294,11 +4301,19 @@ async function settingsTab(v) {
     <div class="legend" id="ratePreview">= <b>${money2((parseFloat(s.crew_day_rate || 1150)) / Math.max(1, parseFloat(s.crew_people || 3)) / Math.max(1, parseFloat(s.hours_per_day || 8)))}</b> per person-hour — this is what every recipe uses.<br>
       <span style="color:var(--red);">Changing the crew size without changing the day rate makes every quote cheaper. If a bigger crew costs more per day, update both together.</span></div>
     <button class="btn btn-blue" id="saveLab">Save rates</button></div>
-  <div class="card"><h2>Logins</h2><div class="sub">Estimators see quotes, builder and cost totals only — no margin, vendors, recipes, surcharges, checklist or settings.</div><div class="rule"></div>
-    <table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th></th></tr></thead><tbody>
+  <div class="card"><h2>Logins</h2><div class="sub">Estimators see quotes, builder and cost totals only — no margin, vendors, recipes, surcharges, checklist or settings. Everyone signs in with a password plus a code on a new device, or a passkey. Each person manages their own in the account menu, under My login.</div><div class="rule"></div>
+    <div style="overflow-x:auto;"><table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Email (codes go here)</th><th>Mobile</th><th>Status</th><th></th></tr></thead><tbody>
     ${(users || []).map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.username)}</td><td><span class="tag ${u.role === 'admin' ? 'tag-accepted' : 'tag-draft'}">${u.role}</span></td>
-      <td class="right"><button class="btn btn-ghost btn-sm" data-eu="${u.id}">Reset password</button> <button class="btn btn-danger btn-sm" data-du="${u.id}">✕</button></td></tr>`).join('')}</tbody></table>
-    <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;"><input id="nu_name" placeholder="Name" style="width:140px;"><input id="nu_user" placeholder="username" style="width:120px;"><input id="nu_pass" placeholder="password" style="width:130px;"><select id="nu_role" style="width:110px;"><option value="estimator">Estimator</option><option value="admin">Admin</option></select><button class="btn btn-blue btn-sm" id="addUser">+ Add login</button></div></div>
+      <td><input data-uemail="${u.id}" type="email" value="${esc(u.email || '')}" placeholder="not set" style="min-width:190px;"></td>
+      <td><input data-umobile="${u.id}" type="tel" value="${esc(u.mobile || '')}" placeholder="04xx xxx xxx" style="width:130px;"></td>
+      <td style="font-size:11.5px;white-space:nowrap;">${u.locked ? '<span class="tag tag-rem">Locked</span> ' : ''}${u.mustChange ? '<span class="tag tag-draft">Must set password</span> ' : ''}${!u.email ? '<span class="tag tag-rem">No email</span> ' : ''}${u.passkeys ? `<span class="tag tag-accepted">${u.passkeys} passkey${u.passkeys === 1 ? '' : 's'}</span> ` : ''}<div class="muted">${u.lastSignin ? 'Last in ' + esc(secWhen(u.lastSignin)) : 'No sign-in recorded yet'}</div></td>
+      <td class="right" style="white-space:nowrap;"><button class="btn btn-ghost btn-sm" data-su="${u.id}">Save</button> ${u.locked ? `<button class="btn btn-ghost btn-sm" data-ul="${u.id}">Unlock</button> ` : ''}<button class="btn btn-ghost btn-sm" data-eu="${u.id}">Reset password</button> <button class="btn btn-ghost btn-sm" data-rs="${u.id}" title="For a lost phone: removes this person's passkeys, trusted devices and recovery codes, and signs them out everywhere">Reset sign-in</button> <button class="btn btn-danger btn-sm" data-du="${u.id}">✕</button></td></tr>`).join('')}</tbody></table></div>
+    <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;"><input id="nu_name" placeholder="Name" style="width:140px;"><input id="nu_user" placeholder="username" style="width:120px;"><input id="nu_email" type="email" placeholder="email" style="width:190px;"><input id="nu_mobile" type="tel" placeholder="mobile" style="width:130px;"><input id="nu_pass" placeholder="temporary password (10+)" style="width:190px;"><select id="nu_role" style="width:110px;"><option value="estimator">Estimator</option><option value="admin">Admin</option></select><button class="btn btn-blue btn-sm" id="addUser">+ Add login</button></div>
+    <div class="muted" style="font-size:11.5px;margin-top:6px;">A password you set for someone is temporary: they choose their own the first time they sign in.</div>
+    <details style="margin-top:12px;"><summary style="cursor:pointer;font-weight:700;font-size:12.5px;">Sign-in activity (last 60)</summary><div id="authLog" class="muted" style="margin-top:8px;">Loading…</div></details></div>
+  <div class="card"><h2>Backup</h2><div class="sub">The tool copies its whole database to OneDrive every night. These are for the admin only; the old backup web links with a key in the address no longer work.</div><div class="rule"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;"><a class="btn btn-ghost btn-sm" href="/api/backup" id="bkDown">Download a backup now</a><button class="btn btn-ghost btn-sm" id="bkRun">Run the OneDrive backup now</button><a class="btn btn-ghost btn-sm" href="/api/restore" target="_blank" rel="noopener">Restore from a backup file…</a></div>
+    <div class="muted" style="font-size:11.5px;margin-top:6px;">A backup file holds every client's details. Keep downloads off shared computers.</div></div>
   <div class="card"><h2>Company</h2><div class="rule"></div><div class="grid2">
       ${[['company_name', 'Company name'], ['company_abn', 'ABN'], ['company_lic', 'Licence'], ['company_phone', 'Phone'], ['company_email', 'Email (Zoho)'], ['association_line', 'Association line'], ['company_address', 'Address'], ['tagline', 'Tagline']].map(([k, l]) => `<div class="field"><label>${l}</label><input id="set_${k}" value="${esc(s[k])}"></div>`).join('')}
     </div>
@@ -4396,14 +4411,28 @@ async function settingsTab(v) {
   $('#savePkg').addEventListener('click', save(['pkg_desc_basic', 'pkg_desc_standard', 'pkg_desc_premium'], 'Descriptions saved'));
   $('#saveContract').addEventListener('click', save(['default_special_clauses', 'warranty_text', 'protections_text', 'standard_conditions'], 'Contract text saved'));
   $('#addUser').addEventListener('click', async () => {
-    const r = await api('/auth/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('#nu_name').value, username: $('#nu_user').value, password: $('#nu_pass').value, role: $('#nu_role').value }) });
+    const r = await api('/auth/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('#nu_name').value, username: $('#nu_user').value, email: $('#nu_email').value, mobile: $('#nu_mobile').value, password: $('#nu_pass').value, role: $('#nu_role').value }) });
     if (r.error) toast(r.error); else { toast('Login added'); settingsTab(v); }
   });
   v.querySelectorAll('[data-eu]').forEach(b => b.addEventListener('click', async () => {
-    const p = prompt('New password for this user:'); if (!p) return;
-    await api('/auth/users/' + b.dataset.eu, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: p }) });
-    toast('Password reset');
+    const p = prompt('Temporary password for this person (10 or more characters). They choose their own at their next sign-in, and are signed out everywhere now:'); if (!p) return;
+    const r = await api('/auth/users/' + b.dataset.eu, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: p }) });
+    if (r.error) return toast(r.error);
+    toast('Password reset'); settingsTab(v);
   }));
+  const putUser = (id, body) => api('/auth/users/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  v.querySelectorAll('[data-su]').forEach(b => b.addEventListener('click', async () => {
+    const id = b.dataset.su, r = await putUser(id, { email: v.querySelector(`[data-uemail="${id}"]`).value, mobile: v.querySelector(`[data-umobile="${id}"]`).value });
+    if (r.error) return toast(r.error); toast('Saved'); settingsTab(v);
+  }));
+  v.querySelectorAll('[data-ul]').forEach(b => b.addEventListener('click', async () => { const r = await putUser(b.dataset.ul, { unlock: true }); if (r.error) return toast(r.error); toast('Unlocked'); settingsTab(v); }));
+  v.querySelectorAll('[data-rs]').forEach(b => b.addEventListener('click', async () => {
+    if (!confirm('Reset this person\'s sign-in? Their passkeys, trusted devices and recovery codes are removed and they are signed out everywhere. Their password stays the same.')) return;
+    const r = await putUser(b.dataset.rs, { resetSecurity: true }); if (r.error) return toast(r.error); toast('Sign-in reset'); settingsTab(v);
+  }));
+  const bkRun = $('#bkRun');
+  if (bkRun) bkRun.addEventListener('click', async () => { bkRun.disabled = true; bkRun.textContent = 'Backing up…'; const r = await api('/backup/onedrive/run', { method: 'POST' }); bkRun.disabled = false; bkRun.textContent = 'Run the OneDrive backup now'; toast(r && r.ok !== false && !r.error ? 'Backup sent to OneDrive' : (r.error || 'Backup did not complete')); });
+  api('/auth/log').then(rows => { const h = $('#authLog'); if (!h) return; h.innerHTML = Array.isArray(rows) && rows.length ? `<table>${rows.map(r => `<tr><td style="white-space:nowrap;">${esc(secWhen(r.at))}</td><td>${esc(r.username || '')}</td><td>${esc(SEC_EVENT[r.event] || r.event)}${r.detail ? ' · ' + esc(r.detail) : ''}</td><td>${esc(r.ip || '')}</td></tr>`).join('')}</table>` : 'Nothing yet.'; });
   v.querySelectorAll('[data-du]').forEach(b => b.addEventListener('click', async () => { if (confirm('Delete this login?')) { const r = await api('/auth/users/' + b.dataset.du, { method: 'DELETE' }); if (r.error) toast(r.error); settingsTab(v); } }));
 }
 

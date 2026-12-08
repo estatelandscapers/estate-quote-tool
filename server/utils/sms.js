@@ -133,6 +133,18 @@ async function deliver(to, body, id) {
 //   ref       the once-only key for automatic messages
 //   lead      lead row (for the number and the history entry); `to` overrides the number
 //   history   false when the caller writes the lead history entry itself
+const dailyCap = () => { const n = parseInt(settingGet('sms_daily_cap'), 10); return n > 0 ? n : 150; };
+let capWarned = 0;
+function overCap() {
+  const n = db.prepare("SELECT COUNT(*) n FROM sms_log WHERE status='sent' AND created_at > datetime('now','-1 day')").get().n;
+  if (n < dailyCap()) return false;
+  if (Date.now() - capWarned > 6 * 36e5) {
+    capWarned = Date.now();
+    console.log(`[sms] daily limit of ${dailyCap()} reached: further texts are held`);
+    try { require('./push').notify({ title: 'Text limit reached', body: `${n} texts sent in 24 hours. Further texts are being held.`, url: '/admin/', tag: 'sms-cap' }).catch(() => {}); } catch (e) {}
+  }
+  return true;
+}
 async function send({ type, ref, lead, quoteId, to, body, by = 'auto', history = true }) {
   const auto = !!typeOf(type);
   const log = (status, extra = {}) => {
@@ -146,13 +158,16 @@ async function send({ type, ref, lead, quoteId, to, body, by = 'auto', history =
     if (auto) {
       if (m === 'off' || !isOn(type)) return { ok: false, status: 'off' };            // not logged: nothing was attempted
       if (ref && db.prepare("SELECT 1 FROM sms_log WHERE ref=? AND status IN ('sent','held') LIMIT 1").get(ref)) return { ok: false, status: 'duplicate' };
-    } else if (type !== 'test' && m === 'off') return { ok: false, status: 'off', error: 'SMS is switched off in Editor → Settings.' };
+    } else if (type !== 'test' && type !== 'login' && m === 'off') return { ok: false, status: 'off', error: 'SMS is switched off in Editor → Settings.' };
     if (!configured()) return auto ? { ok: false, status: 'unconfigured' } : { ok: false, status: 'unconfigured', error: 'SMS is not connected yet. Add the Mobile Message variables in Railway.' };
     const num = mobile(to || (lead && lead.phone));
     if (!num) return log('skipped', { error: 'No Australian mobile number on the lead' });
     body = plain(body || '').trim();
     if (!body) return log('skipped', { to: num, error: 'Empty message' });
-    if (type !== 'test' && m === 'trial' && !trialNumbers().includes(num)) return log('held', { to: num, error: 'Trial mode: this number is not on the trial list, so it was not sent' });
+    if (type !== 'test' && type !== 'login' && m === 'trial' && !trialNumbers().includes(num)) return log('held', { to: num, error: 'Trial mode: this number is not on the trial list, so it was not sent' });
+    // A ceiling on texts in any 24 hours, so a fault or misuse cannot run up the bill.
+    // Sign-in codes are let through: being locked out is the worse outcome.
+    if (type !== 'login' && overCap()) return log('held', { to: num, error: `Daily text limit reached (${dailyCap()}). Raise it in Editor → Settings if this is expected.` });
     const id = newId();
     const r = await deliver(num, body, id);
     const out = log(r.ok ? 'sent' : 'failed', { id, to: num, providerId: r.providerId, cost: r.cost, error: r.error });
@@ -235,7 +250,7 @@ function start() {
 // ---- for the Settings page --------------------------------------------------------------
 function state() {
   return {
-    configured: configured(), sender: sender() || null, mode: mode(), signName: signName(), trialNumbers: String(settingGet('sms_trial_numbers') || ''),
+    configured: configured(), sender: sender() || null, mode: mode(), signName: signName(), dailyCap: dailyCap(), trialNumbers: String(settingGet('sms_trial_numbers') || ''),
     types: TYPES.map(t => ({ key: t.key, label: t.label, when: t.when, vars: t.vars, on: isOn(t.key), text: textOf(t.key), def: t.def,
       days: t.days ? daysOf(t.key) : null, measure: measure(shape(SAMPLE.first, fill(textOf(t.key), SAMPLE), t.close)), close: t.close || 'Kind regards', preview: shape(SAMPLE.first, fill(textOf(t.key), SAMPLE), t.close) })),
     recent: db.prepare(`SELECT s.type, s.to_number, s.body, s.status, s.error, s.sent_by, s.created_at, s.parts, l.name AS lead FROM sms_log s LEFT JOIN leads l ON l.id=s.lead_id ORDER BY s.created_at DESC, s.rowid DESC LIMIT 25`).all(),
@@ -249,6 +264,7 @@ const SAMPLE = { first: 'Jonathan', ref: 'ENQ-2026-1101', phone: '0414 147 008',
 function save(b) {
   if (['off', 'trial', 'live'].includes(b.mode)) settingSet('sms_mode', b.mode);
   if (b.signName !== undefined && String(b.signName).trim()) settingSet('sms_sign_name', String(b.signName).trim().slice(0, 30));
+  if (b.dailyCap !== undefined && parseInt(b.dailyCap, 10) > 0) settingSet('sms_daily_cap', String(Math.min(5000, parseInt(b.dailyCap, 10))));
   if (b.trialNumbers !== undefined) settingSet('sms_trial_numbers', String(b.trialNumbers || '').slice(0, 600));
   (b.types || []).forEach(t => {
     if (!typeOf(t.key)) return;

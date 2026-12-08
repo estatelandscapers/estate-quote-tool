@@ -38,31 +38,95 @@ button{transition:transform .15s cubic-bezier(.2,.8,.2,1),background .2s;}button
 input{transition:border-color .2s,box-shadow .2s;}input:focus{outline:none;border-color:#1E5BFF;box-shadow:0 0 0 3px rgba(30,91,255,.18);}
 .rem input:focus{box-shadow:none;}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;}}
+.alt{background:transparent;color:#2459F5;border:1.5px solid #C9D6FF;margin-top:10px;}
+html[data-theme="dark"] .alt{background:transparent;color:#9DB6FF;border-color:#2F3B5C;}
+button:disabled{opacity:.6;cursor:default;}
+.lead{font-size:13px;line-height:1.5;text-align:left;margin:0 0 6px;color:#333;}html[data-theme="dark"] .lead{color:#D5D8DE;}
+#code{font-size:22px;letter-spacing:4px;text-align:center;font-weight:700;}
+.links{display:flex;flex-direction:column;gap:8px;margin-top:14px;font-size:12px;}.links a{color:#2459F5;text-decoration:none;font-weight:600;}html[data-theme="dark"] .links a{color:#9DB6FF;}
+[hidden]{display:none!important;}
 </style></head><body>
 <div class="card">
   <img src="/assets/logo-full.png" alt="Estate Landscapers">
   <h1>Business Management Tool — Sign in</h1>
   <form id="f">
-    <label>Username</label><input id="u" autocomplete="username" autofocus>
-    <label>Password</label><input id="p" type="password" autocomplete="current-password">
-    <div class="rem"><input type="checkbox" id="r" checked> <span>Remember this device for 30 days</span></div>
-    <button type="submit">Sign in</button>
-    <div class="err" id="e"></div>
+    <label for="u">Username</label><input id="u" autocomplete="username webauthn" autocapitalize="none" spellcheck="false" autofocus>
+    <label for="p">Password</label><input id="p" type="password" autocomplete="current-password">
+    <div class="rem"><input type="checkbox" id="r" checked> <span>Keep me signed in on this device for 30 days</span></div>
+    <button type="submit" id="go">Sign in</button>
+    <button type="button" id="pk" class="alt" hidden>Sign in with a passkey</button>
+    <div class="err" id="e" role="alert"></div>
+  </form>
+  <form id="c" hidden>
+    <p class="lead" id="cLead"></p>
+    <label for="code" id="codeLab">6-digit code</label><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" spellcheck="false">
+    <div class="rem"><input type="checkbox" id="trust" checked> <span>Trust this device for 30 days (no code next time)</span></div>
+    <button type="submit" id="cGo">Confirm</button>
+    <div class="links"><a href="#" id="txt" hidden>Text me the code instead</a><a href="#" id="rec">Use a recovery code</a><a href="#" id="back">Start again</a></div>
+    <div class="err" id="ce" role="alert"></div>
   </form>
   <div class="tag">Integrity. Precision. Value.</div>
 </div>
+<script src="/admin/passkey.js"></script>
 <script>
-document.getElementById('f').addEventListener('submit', async function(ev){
-  ev.preventDefault();
-  var e=document.getElementById('e'); e.style.display='none';
-  try{
-    var r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({username:document.getElementById('u').value,password:document.getElementById('p').value,remember:document.getElementById('r').checked})});
-    var j=await r.json();
-    if(j.ok){try{sessionStorage.setItem('estate-welcome','1');}catch(x){}location.href='/admin';}
-    else{e.textContent=j.error||'Sign-in failed';e.style.display='block';}
-  }catch(err){e.textContent='Network error';e.style.display='block';}
-});
+(function(){
+  var $=function(id){return document.getElementById(id);};
+  var challenge=null, recovery=false;
+  function show(el,msg){el.textContent=msg||'';el.style.display=msg?'block':'none';}
+  function post(p,body){return fetch('/api/auth'+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(function(r){return r.json().catch(function(){return {error:'Sign-in failed ('+r.status+')'};});});}
+  function done(){try{sessionStorage.setItem('estate-welcome','1');}catch(x){}location.href='/admin';}
+  function busy(b,on,label){b.disabled=on;if(label)b.textContent=label;}
+
+  $('f').addEventListener('submit', async function(ev){
+    ev.preventDefault(); show($('e'));
+    busy($('go'),true,'Signing in…');
+    try{
+      var j=await post('/login',{username:$('u').value,password:$('p').value,remember:$('r').checked});
+      if(j.ok) return done();
+      if(j.step==='code'){
+        challenge=j.challenge; recovery=false;
+        $('cLead').textContent='We sent a 6-digit code to '+j.to+(j.sentBy==='text'?' by text':'')+'. It works for '+j.minutes+' minutes.';
+        $('txt').hidden=!j.canText; $('codeLab').textContent='6-digit code'; $('code').value='';
+        $('f').hidden=true; $('c').hidden=false; $('code').focus();
+      } else show($('e'), j.error||'Sign-in failed');
+    }catch(err){show($('e'),'No connection. Check your signal and try again.');}
+    busy($('go'),false,'Sign in');
+  });
+
+  $('c').addEventListener('submit', async function(ev){
+    ev.preventDefault(); show($('ce'));
+    busy($('cGo'),true,'Checking…');
+    try{
+      var j=await post('/verify',{challenge:challenge,code:$('code').value,trust:$('trust').checked});
+      if(j.ok){
+        if(j.recoveryLeft!==undefined){try{sessionStorage.setItem('estate-recovery-left',String(j.recoveryLeft));}catch(x){}}
+        return done();
+      }
+      show($('ce'), j.error||'That did not work.');
+      if(j.gone){ setTimeout(restart, 2200); }
+    }catch(err){show($('ce'),'No connection. Check your signal and try again.');}
+    busy($('cGo'),false,'Confirm');
+  });
+  function restart(){ challenge=null; $('c').hidden=true; $('f').hidden=false; $('p').value=''; show($('ce')); $('p').focus(); }
+  $('back').addEventListener('click',function(ev){ev.preventDefault();restart();});
+  $('rec').addEventListener('click',function(ev){ev.preventDefault();recovery=!recovery;
+    $('codeLab').textContent=recovery?'Recovery code':'6-digit code'; $('rec').textContent=recovery?'Use the 6-digit code':'Use a recovery code';
+    $('code').value=''; $('code').setAttribute('inputmode',recovery?'text':'numeric'); $('code').focus();});
+  $('txt').addEventListener('click', async function(ev){ev.preventDefault(); show($('ce'));
+    var j=await post('/code/text',{challenge:challenge});
+    if(j.ok){ $('cLead').textContent='We sent a new code by text to '+j.to+'. The emailed code no longer works.'; $('code').value=''; $('code').focus(); }
+    else show($('ce'), j.error||'The text could not be sent.');});
+
+  if (typeof PK !== 'undefined' && PK.supported()) {
+    $('pk').hidden=false;
+    $('pk').addEventListener('click', async function(){
+      show($('e')); busy($('pk'),true,'Waiting for your device…');
+      try{ await PK.signin($('r').checked); return done(); }
+      catch(err){ show($('e'), err.message); }
+      busy($('pk'),false,'Sign in with a passkey');
+    });
+  }
+})();
 </script><script>
 // Registers the service worker that makes the tool installable and keeps a copy of the
 // app shell for use with no signal. Network-first, so every deploy shows up immediately.

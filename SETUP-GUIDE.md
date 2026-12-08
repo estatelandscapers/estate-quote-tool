@@ -62,7 +62,7 @@ Keeps a nightly copy of your data on your NAS, mirrored to OneDrive. You never n
 2. Schedule: **Daily**, time e.g. **1:00am**.
 3. Task settings → paste this script (replace `YOUR-RAILWAY-URL` with your app URL):
    ```
-   /usr/bin/curl -s "https://YOUR-RAILWAY-URL/api/backup?key=CHANGE-ME" -o /volume1/EstateBackups/estate-$(date +\%Y\%m\%d).db
+   /usr/bin/curl -s -H "x-backup-key: YOUR-BACKUP-KEY" "https://YOUR-RAILWAY-URL/api/backup" -o /volume1/EstateBackups/estate-$(date +\%Y\%m\%d).db
    ```
    *(Ask your installer to enable the backup endpoint, or use Railway's built-in volume backup instead — see note below.)*
 4. **Cloud Sync** (install from Package Center if needed) → add **OneDrive** → sync the `/volume1/EstateBackups` folder to OneDrive. Done.

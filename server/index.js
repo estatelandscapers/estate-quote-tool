@@ -18,13 +18,17 @@ app.use((req, res, next) => {
   }
   next();
 });
+const SEC = require('./utils/security');
+app.disable('x-powered-by');
+app.use(SEC.headers);
+app.use(SEC.sameOrigin);
 app.use(express.json({ limit: '15mb', verify: (req, res, buf) => { if (req.originalUrl.startsWith('/api/public/marketing/')) req.rawBody = buf; } })); // large limit so base64 site-plan drawings upload cleanly
 
 // simple request logger (helps a developer see traffic in dev; swap for pino/morgan later)
 app.use((req, res, next) => {
   const start = Date.now();
   res.on('finish', () => {
-    console.log(`${req.method} ${req.originalUrl} -> ${res.statusCode} (${Date.now() - start}ms)`);
+    console.log(`${req.method} ${SEC.redact(req.originalUrl)} -> ${res.statusCode} (${Date.now() - start}ms)`);
   });
   next();
 });
@@ -85,8 +89,7 @@ app.get('/', (req, res) => res.redirect('/admin'));
 // Nightly backup pull (used by the Synology scheduled task). Protect with BACKUP_KEY env var.
 const path2 = require('node:path');
 app.get('/api/backup', (req, res) => {
-  const key = process.env.BACKUP_KEY || 'CHANGE-ME';
-  if ((req.query.key || '') !== key) return res.status(403).send('forbidden');
+  if (!SEC.backupAllowed(req)) return res.status(403).send('forbidden');
   const fsb = require('node:fs');
   const dbPath = process.env.DB_PATH || path2.join(process.env.DATA_DIR || path2.join(__dirname,'..','data'),'estate.db');
   // Copying estate.db on its own can miss anything still sitting in the -wal file.
@@ -110,9 +113,7 @@ app.get('/api/backup', (req, res) => {
 // One-off cleanup: drop site plan copies that are duplicated from the quote, then
 // VACUUM to actually give the space back. Safe to run any time.
 async function runCompact(req, res) {
-  const key = process.env.BACKUP_KEY || 'CHANGE-ME';
-  const admin = req.user && req.user.role === 'admin';
-  if (!admin && (req.query.key || '') !== key) return res.status(403).json({ error: 'forbidden' });
+  if (!SEC.backupAllowed(req)) return res.status(403).json({ error: 'forbidden' });
   const { db: liveDb } = require('./db');
   const fsc = require('node:fs');
   const dbPath = process.env.DB_PATH || path2.join(process.env.DATA_DIR || path2.join(__dirname, '..', 'data'), 'estate.db');
@@ -146,8 +147,7 @@ app.get('/api/maintenance/compact', runCompact);
 // Run a backup right now, and check the OneDrive connection. Both are key-protected the
 // same way as /api/backup so they can be used before any admin login exists on a new deploy.
 app.get('/api/backup/onedrive/test', async (req, res) => {
-  const key = process.env.BACKUP_KEY || 'CHANGE-ME';
-  if ((req.query.key || '') !== key) return res.status(403).json({ error: 'forbidden' });
+  if (!SEC.backupAllowed(req)) return res.status(403).json({ error: 'forbidden' });
   try {
     const od = require('./utils/onedrive');
     const bk = require('./utils/backupOneDrive');
@@ -165,15 +165,14 @@ app.get('/api/backup/onedrive/test', async (req, res) => {
 // bookmark is a backup that actually gets tested. Key-protected, and it only ever creates
 // a file, so the practical risk of the looser verb is small.
 const runOneDriveBackup = async (req, res) => {
-  const key = process.env.BACKUP_KEY || 'CHANGE-ME';
-  if ((req.query.key || '') !== key) return res.status(403).json({ error: 'forbidden' });
+  if (!SEC.backupAllowed(req)) return res.status(403).json({ error: 'forbidden' });
   try { res.json(await require('./utils/backupOneDrive').runBackup(req.method === 'GET' ? 'manual-browser' : 'manual')); }
   catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 };
 app.get('/api/backup/onedrive/run', runOneDriveBackup);
 // Archive the running source to OneDrive on demand (same key as backups).
 const runReleaseArchive = async (req, res) => {
-  if (process.env.BACKUP_KEY && (req.query.key || '') !== process.env.BACKUP_KEY) return res.status(403).json({ error: 'bad key' });
+  if (!SEC.backupAllowed(req)) return res.status(403).json({ error: 'forbidden' });
   try {
     // ?force=1 re-archives the current version even if it was uploaded before.
     if (req.query.force === '1') require('./db').settingSet2('last_release_archived', '');
@@ -200,8 +199,7 @@ app.post('/api/push/test', async (req, res) => {
 });
 
 app.get('/api/backup/status', (req, res) => {
-  const key = process.env.BACKUP_KEY || 'CHANGE-ME';
-  if ((req.query.key || '') !== key) return res.status(403).json({ error: 'forbidden' });
+  if (!SEC.backupAllowed(req)) return res.status(403).json({ error: 'forbidden' });
   const fsb = require('node:fs');
   const dbPath = process.env.DB_PATH || path2.join(process.env.DATA_DIR || path2.join(__dirname,'..','data'),'estate.db');
   let size = null; try { size = fsb.statSync(dbPath).size; } catch (e) {}
@@ -229,19 +227,19 @@ app.get('/api/backup/status', (req, res) => {
 // re-runs migrations on next boot so old data gains any new columns.
 const fs2 = require('node:fs');
 app.get('/api/restore', (req, res) => {
+  if (!SEC.backupAllowed(req)) return res.status(403).send('Sign in to the tool as the admin first, then open this page again.');
   res.type('html').send(`<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
   <body style="font-family:system-ui;max-width:520px;margin:40px auto;padding:0 16px;color:#111">
   <h2 style="color:#1E5BFF">Restore data</h2>
   <p>Upload your saved <b>estate-backup.db</b> file to load your data back in. This replaces the current database.</p>
-  <form method="post" action="/api/restore?key=${encodeURIComponent(req.query.key||'')}" enctype="multipart/form-data">
+  <form method="post" action="/api/restore" enctype="multipart/form-data">
     <input type="file" name="f" accept=".db" required style="margin:12px 0">
     <br><button style="background:#1E5BFF;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-weight:700;cursor:pointer">Restore</button>
   </form>
   <p style="color:#888;font-size:13px">After it says success, restart the app in Railway (Deployments → Redeploy) so it loads the restored data.</p></body>`);
 });
 app.post('/api/restore', express.raw({ type: () => true, limit: '80mb' }), (req, res) => {
-  const key = process.env.BACKUP_KEY || 'CHANGE-ME';
-  if ((req.query.key || '') !== key) return res.status(403).send('forbidden');
+  if (!SEC.backupAllowed(req)) return res.status(403).send('forbidden');
   try {
     const buf = req.body;
     // extract the file bytes out of the multipart body (single-file, minimal parser)

@@ -24,7 +24,7 @@ const KEYS = ['company_name','company_abn','company_lic','company_address','comp
 // labour rates are not for general viewing.
 const SENSITIVE = ['tier_bronze','tier_silver','tier_gold','crew_day_rate','crew_people',
   'extra_person_rate','hours_per_day','work_days_per_month','quote_number_start',
-  'default_crew_size','default_customer_tier','age_flag','age_chase','age_dead', 'meta_app_secret']; // SENSITIVE KEYS
+  'default_crew_size','default_customer_tier','age_flag','age_chase','age_dead', 'meta_app_secret', 'meta_verify_token']; // SENSITIVE KEYS
 router.get('/', (req, res) => {
   const out = {}; KEYS.forEach(k => out[k] = settingGet(k));
   out.smtpConfigured = configured();

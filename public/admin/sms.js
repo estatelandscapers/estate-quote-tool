@@ -22,6 +22,7 @@ async function smsSettings(host) {
       <div class="field" style="margin:0;flex:1;min-width:240px;"><label for="smsTrial">Trial numbers</label>
         <input id="smsTrial" value="${esc(s.trialNumbers)}" placeholder="0412 345 678, 0498 765 432">
         <div class="hint">In Trial mode only these mobiles receive anything. Use your own phone and the dummy leads' numbers.</div></div>
+      <div class="field" style="margin:0;width:150px;"><label for="smsCap" title="The most texts the tool will send in any 24 hours. Anything over is held and listed below. Sign-in codes are not counted out.">Most texts in 24 h</label><input id="smsCap" type="number" min="1" max="5000" value="${esc(String(s.dailyCap || 150))}"></div>
       <div class="field" style="margin:0;width:150px;"><label for="smsSign">Sign-off name</label><input id="smsSign" maxlength="30" value="${esc(s.signName || '')}">
         <div class="hint">The name under the sign-off.</div></div>
     </div>
@@ -66,7 +67,7 @@ async function smsSettings(host) {
     box.querySelector('.smsReset').addEventListener('click', e => { e.preventDefault(); ta.value = t.def; remeasure(); });
   });
   host.querySelector('#smsSave').addEventListener('click', async () => {
-    const body = { mode: modeNow, signName: host.querySelector('#smsSign').value, trialNumbers: host.querySelector('#smsTrial').value,
+    const body = { mode: modeNow, signName: host.querySelector('#smsSign').value, dailyCap: (host.querySelector('#smsCap') || {}).value, trialNumbers: host.querySelector('#smsTrial').value,
       types: [...host.querySelectorAll('.sms-type')].map(box => ({ key: box.dataset.k, on: box.querySelector('.smsOn').checked, text: box.querySelector('.smsText').value, days: box.querySelector('.smsDays') ? box.querySelector('.smsDays').value : undefined })) };
     const r = await api('/sms', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
     if (!r || r.error) return toast((r && r.error) || 'Could not save');

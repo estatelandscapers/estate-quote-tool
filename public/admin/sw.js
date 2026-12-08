@@ -7,8 +7,8 @@
 //
 // /api/ is never cached at all. A cached quote total or lead list is worse than an error.
 
-const VERSION = 'estate-v59';
-const SHELL = ['/admin/', '/admin/index.html', '/admin/app.js', '/admin/inventory.js', '/admin/os.js', '/admin/sms.js', '/admin/styles.css',
+const VERSION = 'estate-v60';
+const SHELL = ['/admin/', '/admin/index.html', '/admin/app.js', '/admin/inventory.js', '/admin/os.js', '/admin/sms.js', '/admin/passkey.js', '/admin/security.js', '/admin/styles.css',
   '/admin/login.html', '/admin/manifest.json', '/admin/icons/icon-192.png'];
 
 self.addEventListener('install', e => {

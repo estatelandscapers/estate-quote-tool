@@ -21,7 +21,7 @@ Node 22.5+ required (uses the built-in SQLite module).
 | `SMTP_HOST` | `smtp.zoho.com` (or `smtp.zoho.com.au`) |
 | `SMTP_USER` | `info@estatelandscapers.com.au` |
 | `SMTP_PASS` | Zoho **App Password** |
-| `BACKUP_KEY` | Secret for the `/api/backup` nightly pull |
+| `BACKUP_KEY` | Secret for `/api/backup`, sent as the `x-backup-key` header (see SECURITY.md) |
 | `PORT` | Set automatically by most hosts |
 | `ONEDRIVE_INVENTORY_PATH` | OneDrive folder for inventory photos (default `Estate Inventory`). Uses the existing `GRAPH_*` / `ONEDRIVE_USER` variables |
 | `INVENTORY_PHOTOS_LOCAL` | `1` = keep inventory photos under `DATA_DIR` instead of OneDrive. Local development only |

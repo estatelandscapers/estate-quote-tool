@@ -691,11 +691,15 @@ if (!settingGet('seeded_v2')) {
 // seeds for v7-v10 (run once each)
 if (!settingGet2('seed_v7')) {
  try {
-  const sha=(s)=>crypto.createHash('sha256').update(s).digest('hex');
-  const iu=db.prepare('INSERT OR IGNORE INTO users (id,name,username,pass_hash,role) VALUES (?,?,?,?,?)');
-  iu.run(uid2(),'Smit','admin',sha('Smit@1234'),'admin');
-  iu.run(uid2(),'Estimator 1','est1',sha('Est1@1234'),'estimator');
-  iu.run(uid2(),'Estimator 2','est2',sha('Est2@1234'),'estimator');
+  // First run only: one admin login with a random password, printed once in the start-up log.
+  // No password is ever written in the code. The owner must change it at first sign-in.
+  if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) {
+    const first = crypto.randomBytes(12).toString('base64url');
+    db.prepare('INSERT OR IGNORE INTO users (id,name,username,pass_hash,role) VALUES (?,?,?,?,?)')
+      .run(uid2(), 'Admin', 'admin', crypto.createHash('sha256').update(first).digest('hex'), 'admin');
+    settingSet2('first_admin_temp', '1');
+    console.log('[setup] First admin login created. Username: admin  Temporary password: ' + first + '  (change it at first sign-in)');
+  }
   const iv=db.prepare('INSERT OR IGNORE INTO vendors (id,name,is_supplier,is_subcontractor,contact,phone,area,terms) VALUES (?,?,?,?,?,?,?,?)');
   const vHT=uid2(); iv.run(vHT,'Hunter Turf',1,0,'Dave','0412 000 111','Kellyville - 12 km','30 days');
   const vBS=uid2(); iv.run(vBS,'Benedict Sands',1,0,'Sales','02 9000 0000','Chipping Norton','Account');

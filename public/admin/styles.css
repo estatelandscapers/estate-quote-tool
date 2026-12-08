@@ -1230,3 +1230,17 @@ th{border-bottom-width:1px;}
 .ver.on{border-color:var(--blue);background:var(--blue-soft);}
 .verb{border:0;background:none;padding:0;font:inherit;font-weight:700;color:inherit;cursor:pointer;font-variant-numeric:tabular-nums;}
 .ver em{font-style:normal;font-size:10.5px;color:var(--grey);} .ver a{font-size:11px;}
+
+/* ---- v60: sign-in security ---- */
+.secgate{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-top)) 16px 16px;background:var(--bg);}
+.secgate .modal{max-width:440px;border:1px solid var(--line);box-shadow:var(--pop, 0 24px 70px rgba(0,0,0,.18));}
+.secerr{display:none;color:var(--bad-ink, #C23B3B);font-size:12.5px;font-weight:600;margin:4px 0 8px;}
+.secsec{border-top:1px solid var(--line);margin-top:14px;padding-top:12px;}
+.secsec h3{margin:0 0 4px;font-size:13.5px;}
+.secsec .muted{font-size:12px;line-height:1.5;}
+.secrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;}
+.sectab{width:100%;font-size:12px;margin-top:8px;border-collapse:collapse;}.sectab td{padding:5px 6px 5px 0;border-bottom:1px solid var(--line);vertical-align:top;}
+.secnote{background:var(--ok-soft);color:var(--ok-ink);border:1px solid var(--ok-line);border-radius:10px;padding:8px 10px;font-size:12.5px;margin-top:10px;}
+.seccodes{background:var(--bg);border:1px dashed var(--line);border-radius:10px;padding:10px;margin-top:10px;}
+.seccodes .codes{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;}
+.seccodes code{font-family:ui-monospace,monospace;font-size:13.5px;font-weight:700;letter-spacing:.5px;user-select:all;}
