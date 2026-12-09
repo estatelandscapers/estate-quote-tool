@@ -101,14 +101,20 @@ router.post('/enquiry', async (req, res) => {
     // in the message. Either is enough, so nothing is missed if one side ships first.
     const smallProject = b.smallProject === true || b.smallProject === 'true' || /^\s*SMALL PROJECT/i.test(message);
 
-    const ref = nextRef();
-    const id = newId();
+    // The same client enquiring again: this goes onto their existing card (reopened if it was
+    // closed in the last 90 days) under the reference they already have.
+    const DEDUPE = require('../utils/leadDedupe');
+    const rep = DEDUPE.find({ name, phone, email, address, suburb });
+    let ref = rep.lead ? rep.lead.enquiry_ref : null;
+    if (rep.lead && !ref) { ref = nextRef(); db.prepare('UPDATE leads SET enquiry_ref=? WHERE id=?').run(ref, rep.lead.id); }
+    if (!ref) ref = nextRef();
+    const id = rep.lead ? rep.lead.id : newId();
     // Folder year comes from the ref itself, so ref and OneDrive folder can never disagree
     // (the server clock is UTC and would file New Year's Day morning under the old year).
     const year = ref.slice(4, 8);
     const meta = { ref, name, suburb, year, leadId: id };
 
-    const noteLines = [
+    let noteLines = [
       `${ref} · ${audience.toUpperCase()} enquiry via website form`,
       company ? `Company: ${company}` : null,
       jobType ? `Job type: ${jobType}` : null,
@@ -128,13 +134,19 @@ router.post('/enquiry', async (req, res) => {
       job_type: jobType, budget, timeline, enquiry_ref: ref, audience, confirmed: {},
     } };
 
+    if (rep.lead) {
+      const now = DEDUPE.absorb(rep.lead, { source: 'the website form', channel: 'direct', fields: { phone, email, address, suburb, job_type: jobType }, summary: noteLines });
+      noteLines = (now && now.notes) || noteLines;         // later file notes are added to the whole history, not in place of it
+    } else {
     db.prepare(`INSERT INTO leads (id,name,phone,email,address,source,notes,status,stage,next_followup,job_type,suburb,call_answers,docs_channel)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, name, phone, email, address, 'Our website', noteLines, 'New', 'call1',
         sydneyParts().ymd, jobType, suburb, JSON.stringify(prefill), 'website');   // call them today, Sydney date
+    if (rep.link) DEDUPE.noteEarlier(id, rep.link);
+    }
     if (smallProject) db.prepare('UPDATE leads SET small_project=1 WHERE id=?').run(id);
     try { require('../utils/marketing').captureAttribution(id, { utm, gclid: b.gclid || utm.gclid, fbclid: b.fbclid || utm.fbclid }); } catch (e) { console.log('[attribution] enquiry lead', id, 'failed:', e.message); }
-    try {
+    if (!rep.lead) try {
       require('../utils/push').notify({
         title: `New website enquiry${smallProject ? ' (small project)' : ''}: ${name}`,
         body: [jobType, suburb, phone].filter(Boolean).join(' · ') + ` · ${ref}`,
@@ -184,7 +196,7 @@ router.post('/enquiry', async (req, res) => {
     // been dealt with by then.
     if (email && !declared.length) sendAck({ email, name, ref, audience, files: [], missing: [] });
     if (email && declared.length) scheduleFallbackAck(ref);
-    if (email && audience === 'residential') require('../utils/estimator').autoInvite(id, { reason: 'new' }).catch(e => console.log('[enquiry] invite failed:', e.message));
+    if (email && audience === 'residential' && !(rep.lead && rep.lead.est_invited_at)) require('../utils/estimator').autoInvite(id, { reason: 'new' }).catch(e => console.log('[enquiry] invite failed:', e.message));
 
     console.log(`[enquiry] ${ref} lead ${id} (${audience}) files=${declared.length} onedrive=${filesOk}`);
     res.status(201).json({

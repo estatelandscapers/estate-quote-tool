@@ -20,4 +20,10 @@ router.put('/photo', express.raw({ type: () => true, limit: '25mb' }), async (re
       category: s(q.category, 80), phone: s(q.phone, 20), description: s(q.description, 600), mime: s(req.get('content-type'), 40), buf: req.body }));
   } catch (e) { console.error('[files] hipages photo', jobId, e.message); res.status(502).json({ error: e.message }); }
 });
+// What each accepted job cost (credits), for the Marketing tab. Same key as the photos.
+router.post('/cost', express.json({ limit: '500kb' }), (req, res) => {
+  if (!F.keyOk(req.get('x-hipages-key'))) return res.status(401).json({ error: 'bad key' });
+  try { res.json(require('../utils/hipCost').ingest((req.body || {}).jobs)); }
+  catch (e) { console.error('[hipages] cost', e.message); res.status(500).json({ error: e.message }); }
+});
 module.exports = router;

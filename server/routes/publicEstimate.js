@@ -76,6 +76,11 @@ router.post('/start', async (req, res) => {
     if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Your name and a valid email address are needed. The code is emailed to you.' });
     // Same person, same month: reuse the lead and resend the code rather than making a twin.
     let l = db.prepare("SELECT * FROM leads WHERE lower(email)=? AND status NOT IN ('Won','Lost') AND created_at > datetime('now','-30 days') ORDER BY created_at DESC LIMIT 1").get(email);
+    // Or the same client by the wider rule (name + address + email or phone), including an
+    // enquiry closed in the last 90 days, which is reopened.
+    const DEDUPE = require('../utils/leadDedupe');
+    const rep = l ? {} : DEDUPE.find({ name, phone, email, address: typeof address === 'string' ? address : '', suburb });
+    if (!l && rep.lead) l = DEDUPE.absorb(rep.lead, { source: 'the online estimator', channel: 'direct', fields: { phone, email, suburb }, summary: 'Started the online estimate.' }) || db.prepare('SELECT * FROM leads WHERE id=?').get(rep.lead.id);
     if (!l) {
       const id = newId(), ref = nextRef();
       db.prepare(`INSERT INTO leads (id,name,phone,email,address,source,notes,status,stage,next_followup,job_type,suburb,call_answers,docs_channel,enquiry_ref)
@@ -84,6 +89,7 @@ router.post('/start', async (req, res) => {
           sydneyParts().ymd, '', suburb, JSON.stringify({ _prefill: { source: 'Our website', name, phone, email, suburb, enquiry_ref: ref, audience: 'residential', confirmed: {} } }), 'website', ref);
       try { require('../utils/marketing').captureAttribution(id, { utm: b.utm, gclid: b.gclid, fbclid: b.fbclid }); } catch (e) { console.log('[attribution] estimator lead', id, 'failed:', e.message); }
       l = db.prepare('SELECT * FROM leads WHERE id=?').get(id);
+      if (rep.link) DEDUPE.noteEarlier(id, rep.link);
       try { require('../utils/push').notify({ title: `New estimator enquiry: ${name}`, body: [suburb, phone].filter(Boolean).join(' · ') + ` · ${ref}`, url: '/admin/?lead=' + id, tag: 'lead-' + id }).catch(() => {}); } catch (e) {}
     } else {
       if (phone && !l.phone) db.prepare('UPDATE leads SET phone=? WHERE id=?').run(phone, l.id);
@@ -123,6 +129,11 @@ router.post('/start-now', async (req, res) => {
     if (!mobile(phone)) return res.status(400).json({ error: MOBILE_MSG });
     phone = mobile(phone);
     let l = db.prepare("SELECT * FROM leads WHERE lower(email)=? AND status NOT IN ('Won','Lost') AND created_at > datetime('now','-30 days') ORDER BY created_at DESC LIMIT 1").get(email);
+    // Or the same client by the wider rule (name + address + email or phone), including an
+    // enquiry closed in the last 90 days, which is reopened.
+    const DEDUPE = require('../utils/leadDedupe');
+    const rep = l ? {} : DEDUPE.find({ name, phone, email, address: typeof address === 'string' ? address : '', suburb });
+    if (!l && rep.lead) l = DEDUPE.absorb(rep.lead, { source: 'the online estimator', channel: 'direct', fields: { phone, email, suburb }, summary: 'Started the online estimate.' }) || db.prepare('SELECT * FROM leads WHERE id=?').get(rep.lead.id);
     if (!l) {
       const id = newId(), ref = nextRef();
       db.prepare(`INSERT INTO leads (id,name,phone,email,address,source,notes,status,stage,next_followup,job_type,suburb,call_answers,docs_channel,enquiry_ref)
@@ -131,6 +142,7 @@ router.post('/start-now', async (req, res) => {
           sydneyParts().ymd, '', suburb, JSON.stringify({ _prefill: { source: 'Our website', name, phone, email, suburb, address, enquiry_ref: ref, audience: 'residential', confirmed: {} } }), 'website', ref);
       try { require('../utils/marketing').captureAttribution(id, { utm: b.utm, gclid: b.gclid, fbclid: b.fbclid }); } catch (e) { console.log('[attribution] estimator lead', id, 'failed:', e.message); }
       l = db.prepare('SELECT * FROM leads WHERE id=?').get(id);
+      if (rep.link) DEDUPE.noteEarlier(id, rep.link);
       try { require('../utils/push').notify({ title: `New website enquiry: ${name}`, body: [suburb, phone].filter(Boolean).join(' · ') + ` · ${ref} · started the online estimate`, url: '/admin/?lead=' + id, tag: 'lead-' + id }).catch(() => {}); } catch (e) {}
     } else {
       if (phone && !l.phone) db.prepare('UPDATE leads SET phone=? WHERE id=?').run(phone, l.id);

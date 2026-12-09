@@ -187,6 +187,21 @@ function createFromEmail({ messageId, from, subject, text, html, receivedAt, dir
   const jobType = p.category || (p.scope || []).join(', ');
   const noteParts = [p.description || '', ...(p.extraAnswers || [])].filter(Boolean);
 
+  // The same client enquiring again (often a second hipages or email request for the same
+  // job): add it to their card instead of making a second one.
+  const DEDUPE = require('./leadDedupe');
+  const rep = DEDUPE.find({ name: p.name, phone: p.phone, email: p.email, address: p.suburb, suburb: p.suburb });
+  if (rep.lead) {
+    const src = platform || 'Email enquiry';
+    DEDUPE.absorb(rep.lead, { source: src, channel: /hipages/i.test(src) ? 'hipages' : 'direct', fields: { phone: p.phone, email: p.email, suburb: p.suburb, job_type: jobType },
+      summary: [jobType ? 'Job type: ' + jobType : '', ...noteParts].filter(Boolean).join('\n') });
+    db.prepare(`INSERT INTO mail_ingest (id,message_id,lead_id,platform,subject,sender,raw,parsed,needs_review,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,datetime('now'))`).run(
+      newId(), messageId || ('no-id-' + newId()), rep.lead.id, platform, subject || '', from || '',
+      String(text || '').slice(0, 20000), JSON.stringify(p), 0);
+    try { require('./leadFiles').link(); } catch (e) {}
+    return { leadId: rep.lead.id, platform, parsed: p, needsReview: false, repeat: true };
+  }
   const id = newId();
   db.prepare(`INSERT INTO leads (id,name,phone,email,address,suburb,source,notes,status,stage,next_followup,job_type,call_answers)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
@@ -208,6 +223,7 @@ function createFromEmail({ messageId, from, subject, text, html, receivedAt, dir
     newId(), messageId || ('no-id-' + id), id, platform, subject || '', from || '',
     String(text || '').slice(0, 20000), JSON.stringify(p), needsReview ? 1 : 0);
 
+  if (rep.link) DEDUPE.noteEarlier(id, rep.link);
   console.log(`[mail] lead created from ${platform || 'unknown'}: ${p.name || 'unnamed'}${needsReview ? ' (NEEDS REVIEW)' : ''}`);
   try {
     require('./push').notify({

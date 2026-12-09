@@ -21,6 +21,7 @@
 
 const crypto = require('crypto');
 const { db, settingGet } = require('../db');
+const DEDUPE = () => require('./leadDedupe');
 
 const PLATFORMS = ['meta', 'google'];
 const META_API = 'https://graph.facebook.com/v21.0';
@@ -380,27 +381,46 @@ function summary(days = 30) {
   const adLeads = (channels.meta.n || 0) + (channels.google.n || 0);
   const adQuoted = (channels.meta.q || 0) + (channels.google.q || 0);
   const adWon = (channels.meta.w || 0) + (channels.google.w || 0);
-  const spend = meta.s + google.s;
+  const adSpend = meta.s + google.s;
+  // hipages: credits for each accepted lead plus the membership for the days in the window.
+  const HIP = require('./hipCost');
+  const hip = HIP.spend(since), hipPrev = HIP.spend(prevSince, since);
+  const spend = adSpend + hip.total;
   // Won value from ad-channel leads (quotes accepted, linked by lead_id)
   const wonValue = db.prepare(`SELECT COALESCE(SUM(${require('./contractValue').SQL}),0) v FROM quotes q JOIN leads l ON l.id=q.lead_id WHERE q.status='accepted' AND l.channel IN ('meta','google') AND l.created_at>=?`).get(since).v;
+  const hipWonValue = db.prepare(`SELECT COALESCE(SUM(${require('./contractValue').SQL}),0) v FROM quotes q JOIN leads l ON l.id=q.lead_id WHERE q.status='accepted' AND l.channel='hipages' AND l.created_at>=?`).get(since).v;
+  const H = channels.hipages || {}, hipLeads = Math.max(H.n || 0, hip.accepted);
+  const wonBy = ch => Math.round(db.prepare(`SELECT COALESCE(SUM(${require('./contractValue').SQL}),0) v FROM quotes q JOIN leads l ON l.id=q.lead_id WHERE q.status='accepted' AND l.channel=? AND l.created_at>=?`).get(ch, since).v);
+  const div = (a, b) => b ? Math.round(a / b) : null;
+  const adLeadBase = Math.max(adLeads, Math.round(meta.l + google.l));
   const budgetDaily = db.prepare("SELECT COALESCE(SUM(daily_budget),0) b FROM ad_campaigns WHERE status='ACTIVE'").get().b;
   // Speed to lead: ad leads first contacted within 2 h (first call/message after creation)
   const slowRows = slowLeads(since);
   const slow = slowRows.length;
   const out = {
     days, since, connections: connections(),
-    spend: { total: Math.round(spend), meta: Math.round(meta.s), google: Math.round(google.s), perDay: Math.round(spend / days), budgetPerDay: Math.round(budgetDaily), prev: Math.round(prevSpend) },
+    spend: { total: Math.round(spend), ads: Math.round(adSpend), meta: Math.round(meta.s), google: Math.round(google.s), hipages: Math.round(hip.total), perDay: Math.round(spend / days), adsPerDay: Math.round(adSpend / days), budgetPerDay: Math.round(budgetDaily), prev: Math.round(prevSpend + hipPrev.total) },
     ads: { live: campaigns.filter(c => c.status === 'ACTIVE').reduce((a, c) => a + (c.adsLive || 0), 0), paused: campaigns.reduce((a, c) => a + (c.adsPaused || 0), 0), inReview: campaigns.reduce((a, c) => a + (c.adsInReview || 0), 0),
       campaigns: campaigns.filter(c => c.status === 'ACTIVE').length, byPlatform: { meta: { ads: campaigns.filter(c => c.platform === 'meta' && c.status === 'ACTIVE').reduce((a, c) => a + (c.adsLive || 0), 0), campaigns: campaigns.filter(c => c.platform === 'meta' && c.status === 'ACTIVE').length },
         google: { ads: campaigns.filter(c => c.platform === 'google' && c.status === 'ACTIVE').reduce((a, c) => a + (c.adsLive || 0), 0), campaigns: campaigns.filter(c => c.platform === 'google' && c.status === 'ACTIVE').length } } },
     leads: { tool: adLeads, meta: channels.meta.n || 0, google: channels.google.n || 0, platformReported: Math.round((meta.l || 0) + (google.l || 0)), quoted: adQuoted, won: adWon, wonValue: Math.round(wonValue), slow },
     // Cost per lead divides by the larger of the two counts: early on, untagged ad leads are
     // missing from the tool's count and dividing by it alone overstates the cost badly.
-    cost: { perLead: Math.max(adLeads, Math.round(meta.l + google.l)) ? Math.round(spend / Math.max(adLeads, Math.round(meta.l + google.l))) : null,
+    cost: { perLead: Math.max(adLeads, Math.round(meta.l + google.l)) ? Math.round(adSpend / Math.max(adLeads, Math.round(meta.l + google.l))) : null,
       perLeadBasis: adLeads >= Math.round(meta.l + google.l) ? 'tool' : 'platform',
       perLeadMeta: Math.max(channels.meta.n || 0, Math.round(meta.l)) ? Math.round(meta.s / Math.max(channels.meta.n || 0, Math.round(meta.l))) : null,
       perLeadGoogle: Math.max(channels.google.n || 0, Math.round(google.l)) ? Math.round(google.s / Math.max(channels.google.n || 0, Math.round(google.l))) : null,
-      perQuote: adQuoted ? Math.round(spend / adQuoted) : null, perWon: adWon ? Math.round(spend / adWon) : null, roas: spend > 0 ? Math.round(wonValue / spend * 10) / 10 : null },
+      perQuote: adQuoted ? Math.round(adSpend / adQuoted) : null, perWon: adWon ? Math.round(adSpend / adWon) : null, roas: adSpend > 0 ? Math.round(wonValue / adSpend * 10) / 10 : null },
+    // hipages on its own: what it cost and what came of it.
+    hipages: { spend: Math.round(hip.total), credits: hip.credits, creditSpend: Math.round(hip.creditSpend), fee: Math.round(hip.fee), rate: hip.rate, feeMonthly: hip.feeMonthly,
+      accepted: hip.accepted, estimated: hip.estimated, leads: H.n || 0, quoted: H.q || 0, won: H.w || 0, wonValue: Math.round(hipWonValue),
+      perLead: div(hip.total, hipLeads), perLeadCredits: div(hip.creditSpend, hip.accepted), perQuote: div(hip.total, H.q || 0), perWon: div(hip.total, H.w || 0),
+      roas: hip.total > 0 ? Math.round(hipWonValue / hip.total * 10) / 10 : null, lastUpdate: HIP.lastUpdate() },
+    // Everything paid for: Google + Meta + hipages.
+    all: { spend: Math.round(spend), leads: adLeads + (H.n || 0), quoted: adQuoted + (H.q || 0), won: adWon + (H.w || 0), wonValue: Math.round(wonValue + hipWonValue),
+      perLead: div(spend, adLeadBase + hipLeads), perQuote: div(spend, adQuoted + (H.q || 0)), perWon: div(spend, adWon + (H.w || 0)),
+      roas: spend > 0 ? Math.round((wonValue + hipWonValue) / spend * 10) / 10 : null },
+    wonValueBy: { meta: wonBy('meta'), google: wonBy('google'), hipages: Math.round(hipWonValue) },
     channels, campaigns: campaigns.sort((a, b) => b.spend - a.spend),
   };
   // Monthly budget (optional, Editor → Marketing): spent this calendar month vs the budget.
@@ -408,7 +428,7 @@ function summary(days = 30) {
   if (month > 0) {
     const { year, month: mm, day } = require('./refs').sydneyParts();
     const first = `${year}-${mm}-01`;
-    const spent = db.prepare('SELECT COALESCE(SUM(spend),0) s FROM ad_daily WHERE day>=?').get(first).s;
+    const spent = db.prepare('SELECT COALESCE(SUM(spend),0) s FROM ad_daily WHERE day>=?').get(first).s + HIP.spend(first).total;
     const dim = new Date(Number(year), Number(mm), 0).getDate();
     out.budget = { month, spent: Math.round(spent), pct: Math.round(spent / month * 100), monthPct: Math.round(Number(day) / dim * 100), projected: Math.round(spent / Number(day) * dim) };
   }
@@ -434,15 +454,25 @@ function figure(key, days = 30) {
       package: `${c.status || ''} · ${c.adsLive != null ? c.adsLive + ' live ads' : ''}`, note: `${c.clicks} clicks · ${c.toolLeads} leads here / ${c.platformLeads} platform${c.cpl ? ' · CPL ' + money(c.cpl) : ''}`, value: c.spend }));
   };
   const adLeads = () => db.prepare("SELECT * FROM leads WHERE channel IN ('meta','google') AND created_at>=? ORDER BY created_at DESC").all(since);
+  const paidLeads = () => db.prepare("SELECT * FROM leads WHERE channel IN ('meta','google','hipages') AND created_at>=? ORDER BY created_at DESC").all(since);
+  const won = l => db.prepare("SELECT 1 FROM quotes WHERE lead_id=? AND status='accepted'").get(l.id);
+  const hipRows = () => {
+    const HIP = require('./hipCost'), sp = HIP.spend(since);
+    const out = HIP.rows(since).map(r => ({ quoteNumber: 'hipages', client: [r.suburb, r.postcode].filter(Boolean).join(' ') || 'Job ' + r.job_id, package: [r.category, r.day].filter(Boolean).join(' · '),
+      note: `${Math.round(r.credits)} credits${r.estimated ? ' (estimated: price not captured)' : ''} · accepted ${r.accepted_by === 'bot' ? 'by the bot' : 'by hand'}`, value: Math.round(r.credits * sp.rate) }));
+    if (sp.fee > 0) out.unshift({ quoteNumber: 'hipages', client: 'Membership', package: `${money(sp.feeMonthly)} a month ex GST`, note: `share for these ${days} days`, value: Math.round(sp.fee) });
+    return out;
+  };
   const status = l => l.status === 'Won' ? 'won' : l.quote_id ? 'quoted' : l.status === 'Lost' ? 'lost' : 'open';
   const M = {
-    spend: () => ({ title: `Spend, ${days} days`, rows: campRows(c => c.spend > 0), note: 'Spend by campaign, as the platforms report it (ex GST).' }),
+    spend: () => ({ title: `Spend, ${days} days`, rows: [...campRows(c => c.spend > 0), ...hipRows()], note: 'Google and Meta by campaign as the platforms report it; hipages by accepted lead, plus its membership. All ex GST.' }),
+    hip: () => ({ title: `hipages cost, ${days} days`, rows: hipRows(), note: 'Credits charged for each accepted lead × the value of a credit, plus the membership for these days. Ex GST.' }),
     ads: () => ({ title: 'Live ads', rows: campRows(c => c.status === 'ACTIVE'), note: 'Active campaigns and how many ads each is running.' }),
-    leads: () => ({ title: `Leads from ads, ${days} days`, rows: adLeads().map(l => leadRow(l, `${l.channel} · ${String(l.created_at).slice(0, 10)} · ${status(l)}${l.campaign_ref ? ' · ' + l.campaign_ref : ''}`)), note: 'Enquiries in this tool attributed to Meta or Google. The platforms\' own count is on the tile.' }),
-    cpl: () => ({ title: 'Cost per lead, by campaign', rows: campRows(c => c.spend > 0), note: 'Campaign spend ÷ leads.' }),
-    cpq: () => ({ title: 'Ad leads that were quoted', rows: adLeads().filter(l => l.quote_id).map(l => leadRow(l, l.channel)), note: 'Spend ÷ these = cost per quote.' }),
-    cpw: () => ({ title: 'Won jobs from ad leads', rows: adLeads().filter(l => db.prepare("SELECT 1 FROM quotes WHERE lead_id=? AND status='accepted'").get(l.id)).map(l => leadRow(l, l.channel + ' · won')), note: 'Spend ÷ these = cost per won job.' }),
-    roas: () => ({ title: 'Return on ad spend', rows: adLeads().filter(l => db.prepare("SELECT 1 FROM quotes WHERE lead_id=? AND status='accepted'").get(l.id)).map(l => leadRow(l, l.channel + ' · won')), note: 'Won value from ad leads ÷ ad spend.' }),
+    leads: () => ({ title: `Paid leads, ${days} days`, rows: paidLeads().map(l => leadRow(l, `${l.channel} · ${String(l.created_at).slice(0, 10)} · ${status(l)}${l.campaign_ref ? ' · ' + l.campaign_ref : ''}`)), note: 'Enquiries in this tool that came from Google, Meta or hipages.' }),
+    cpl: () => ({ title: 'Cost per lead', rows: [...campRows(c => c.spend > 0), ...hipRows()], note: 'Spend ÷ leads. Campaigns for Google and Meta; each accepted lead for hipages.' }),
+    cpq: () => ({ title: 'Paid leads that were quoted', rows: paidLeads().filter(l => l.quote_id).map(l => leadRow(l, l.channel)), note: 'Spend ÷ these = cost per quote.' }),
+    cpw: () => ({ title: 'Won jobs from paid leads', rows: paidLeads().filter(won).map(l => leadRow(l, l.channel + ' · won')), note: 'Spend ÷ these = cost per won job.' }),
+    roas: () => ({ title: 'Return on marketing spend', rows: paidLeads().filter(won).map(l => leadRow(l, l.channel + ' · won')), note: 'Won value from Google, Meta and hipages leads ÷ what the three cost.' }),
     slow: () => ({ title: 'Ad leads not contacted within 2 hours', rows: slowLeads(since).map(l => { const m = db.prepare("SELECT created_at FROM lead_messages WHERE lead_id=? AND channel IN ('call','whatsapp','sms','email') AND COALESCE(sent_by,'') NOT IN ('client','','auto') ORDER BY created_at LIMIT 1").get(l.id);
       const h = m ? Math.round((new Date(m.created_at.replace(' ', 'T') + 'Z') - new Date(l.created_at.replace(' ', 'T') + 'Z')) / 36e5 * 10) / 10 : null;
       return leadRow(l, m ? `first contact after ${h} h` : 'never contacted'); }), note: 'Paid-for enquiries that waited. Open one to call.' }),
@@ -469,7 +499,7 @@ function verifyMetaSignature(raw, header) {
 async function handleMetaLead(leadgenId, pageId) {
   const c = connection('meta');
   if (!c.secret) throw new Error('Meta not connected');
-  if (db.prepare('SELECT id FROM leads WHERE click_id=?').get('fbl:' + leadgenId)) return { duplicate: true };
+  if (db.prepare('SELECT id FROM leads WHERE click_id=?').get('fbl:' + leadgenId) || DEDUPE().seenClick('fbl:' + leadgenId)) return { duplicate: true };
   const L = await metaFetch('/' + leadgenId, c.secret, { fields: 'created_time,field_data,ad_id,ad_name,campaign_id,campaign_name,form_id,platform' });
   const f = {}; (L.field_data || []).forEach(x => { f[String(x.name).toLowerCase()] = (x.values || [])[0] || ''; });
   const pick = (...keys) => { for (const k of keys) { const hit = Object.keys(f).find(n => n === k || n.includes(k)); if (hit && f[hit]) return String(f[hit]).trim(); } return ''; };
@@ -477,12 +507,21 @@ async function handleMetaLead(leadgenId, pageId) {
   const phone = pick('phone_number', 'phone', 'mobile'), email = pick('email').toLowerCase();
   const suburb = pick('city', 'suburb', 'post_code', 'postcode', 'zip'), address = pick('street_address', 'address');
   const other = Object.entries(f).filter(([k]) => !/full_name|first_name|last_name|phone|email|city|suburb|post|zip|street|address/.test(k)).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`);
+  // The same client enquiring again: add it to their card instead of making a second one.
+  const rep = DEDUPE().find({ name, phone, email, address, suburb });
+  if (rep.lead) {
+    const src = L.platform === 'ig' ? 'Instagram' : 'Facebook';
+    DEDUPE().absorb(rep.lead, { source: src + ' lead ad', channel: 'meta', clickId: 'fbl:' + leadgenId, fields: { phone, email, address, suburb },
+      summary: [`Meta lead ad${L.campaign_name ? ' · ' + L.campaign_name : ''}${L.ad_name ? ' · ad "' + L.ad_name + '"' : ''}`, ...other].join('\n') });
+    return { id: rep.lead.id, ref: rep.lead.enquiry_ref, repeat: true };
+  }
   const { newId } = require('./ids'); const { nextRef, sydneyParts } = require('./refs');
   const id = newId(), ref = nextRef();
   const notes = [`${ref} · Meta lead ad${L.campaign_name ? ' · ' + L.campaign_name : ''}${L.ad_name ? ' · ad "' + L.ad_name + '"' : ''}`, ...other].join('\n');
   db.prepare(`INSERT INTO leads (id,name,phone,email,address,source,notes,status,stage,next_followup,job_type,suburb,call_answers,enquiry_ref,channel,campaign_ref,click_id)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, name, phone, email, address, L.platform === 'ig' ? 'Instagram' : 'Facebook', notes, 'New', 'call1', sydneyParts().ymd, '', suburb,
     JSON.stringify({ _prefill: { source: 'Facebook', name, phone, email, suburb, address, enquiry_ref: ref, confirmed: {} } }), ref, 'meta', L.campaign_id || null, 'fbl:' + leadgenId);
+  if (rep.link) DEDUPE().noteEarlier(id, rep.link);
   try { require('./push').notify({ title: `New Meta lead: ${name}`, body: [suburb, phone].filter(Boolean).join(' · ') + ` · ${ref}`, url: '/admin/?lead=' + id, tag: 'lead-' + id }).catch(() => {}); } catch (e) {}
   if (email) { try { require('./estimator').autoInvite(id, { reason: 'new', by: 'meta' }).catch(() => {}); } catch (e) {} }
   return { id, ref };
@@ -495,7 +534,7 @@ async function handleMetaLead(leadgenId, pageId) {
 function handleGoogleLead(b = {}) {
   const leadId = String(b.lead_id || '').trim();
   if (!leadId) return { error: 'no lead_id' };
-  if (db.prepare('SELECT id FROM leads WHERE click_id=?').get('gl:' + leadId)) return { duplicate: true };
+  if (db.prepare('SELECT id FROM leads WHERE click_id=?').get('gl:' + leadId) || DEDUPE().seenClick('gl:' + leadId)) return { duplicate: true };
   const f = {}, extra = [];
   (b.user_column_data || []).forEach(c => { const k = String(c.column_id || c.column_name || '').toUpperCase(); if (k) f[k] = String(c.string_value || '').trim(); });
   const KNOWN = ['FULL_NAME', 'FIRST_NAME', 'LAST_NAME', 'EMAIL', 'WORK_EMAIL', 'PHONE_NUMBER', 'WORK_PHONE', 'CITY', 'POSTAL_CODE', 'STREET_ADDRESS', 'REGION', 'COUNTRY'];
@@ -503,14 +542,22 @@ function handleGoogleLead(b = {}) {
   const name = (f.FULL_NAME || [f.FIRST_NAME, f.LAST_NAME].filter(Boolean).join(' ') || '(Google lead)') + (b.is_test ? ' (test)' : '');
   const phone = f.PHONE_NUMBER || f.WORK_PHONE || '', email = (f.EMAIL || f.WORK_EMAIL || '').toLowerCase();
   const suburb = [f.CITY, f.POSTAL_CODE].filter(Boolean).join(', '), address = f.STREET_ADDRESS || '';
-  const { newId } = require('./ids'); const { nextRef, sydneyParts } = require('./refs');
-  const id = newId(), ref = nextRef();
   const camp = b.campaign_id != null ? String(b.campaign_id) : null;
   const campName = camp ? (db.prepare("SELECT name FROM ad_campaigns WHERE platform='google' AND campaign_id=?").get(camp) || {}).name : null;
+  // The same client enquiring again: add it to their card instead of making a second one.
+  const rep = b.is_test ? {} : DEDUPE().find({ name, phone, email, address, suburb });
+  if (rep.lead) {
+    DEDUPE().absorb(rep.lead, { source: 'Google Ads lead form', channel: 'google', clickId: 'gl:' + leadId, fields: { phone, email, address, suburb },
+      summary: [`Google lead form${campName ? ' · ' + campName : camp ? ' · campaign ' + camp : ''}`, ...extra].join('\n') });
+    return { id: rep.lead.id, ref: rep.lead.enquiry_ref, repeat: true };
+  }
+  const { newId } = require('./ids'); const { nextRef, sydneyParts } = require('./refs');
+  const id = newId(), ref = nextRef();
   const notes = [`${ref} · Google lead form${campName ? ' · ' + campName : camp ? ' · campaign ' + camp : ''}${b.is_test ? ' · TEST' : ''}`, ...extra].join('\n');
   db.prepare(`INSERT INTO leads (id,name,phone,email,address,source,notes,status,stage,next_followup,job_type,suburb,call_answers,enquiry_ref,channel,campaign_ref,click_id)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, name, phone, email, address, 'Google Ads', notes, 'New', 'call1', sydneyParts().ymd, '', suburb,
     JSON.stringify({ _prefill: { source: 'Google Ads', name, phone, email, suburb, address, enquiry_ref: ref, confirmed: {} } }), ref, 'google', camp, 'gl:' + leadId);
+  if (rep.link) DEDUPE().noteEarlier(id, rep.link);
   try { require('./push').notify({ title: `New Google lead: ${name}`, body: [suburb, phone].filter(Boolean).join(' · ') + ` · ${ref}`, url: '/admin/?lead=' + id, tag: 'lead-' + id }).catch(() => {}); } catch (e) {}
   if (email && !b.is_test) { try { require('./estimator').autoInvite(id, { reason: 'new', by: 'google' }).catch(() => {}); } catch (e) {} }
   return { id, ref };

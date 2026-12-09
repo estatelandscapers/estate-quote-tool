@@ -257,6 +257,7 @@ router.get('/board', (req, res) => {
       phone: l.phone, email: l.email, stage: s.id, stageLabel: s.label, phase: s.phase, overridden: !!l.stage_override,
       nextAction: s.nextAction || 'Review this enquiry', due: l.next_followup, small: !!l.small_project, createdAt: l.created_at,
       files: l.files_count || 0, ref: l.enquiry_ref || '', revOfWon: revOfWon || null,
+      repeats: l.repeat_count || 0, lastRepeat: l.last_repeat_at || null,
       quoteMissing: !!(l.quote_id && !quote),
       quoteId: fullQ ? fullQ.id : null, quoteNumber: fullQ ? fullQ.quote_number : null, quoteStatus: fullQ ? fullQ.status : null,
       value: value != null ? Math.round(value) : null,
@@ -1164,11 +1165,7 @@ router.post('/:id/close', async (req, res) => {
 // Reopen a closed enquiry. It goes back to the step it had reached before it was closed,
 // with a follow-up due today, and its quote (closed along with it) is reopened too.
 const CLOSED_STAGES = ['lost', 'closeout', 'disqualified'];
-router.post('/:id/reopen', (req, res) => {
-  const l = db.prepare('SELECT * FROM leads WHERE id=?').get(req.params.id);
-  if (!l) return res.status(404).json({ error: 'not found' });
-  if (l.status !== 'Lost') return res.status(409).json({ error: 'This enquiry is not closed.' });
-  const who = req.user ? (req.user.name || req.user.username) : '';
+function reopenLead(l, who) {
   const { normalise, stageById: sb } = require('../utils/leadTemplates');
   // The last step recorded in its history before any closing step.
   const hist = db.prepare("SELECT stage FROM lead_messages WHERE lead_id=? AND stage IS NOT NULL AND stage<>'' ORDER BY created_at DESC, rowid DESC").all(l.id)
@@ -1192,7 +1189,14 @@ router.post('/:id/reopen', (req, res) => {
   const label = sb(now.stage).label;
   db.prepare('INSERT INTO lead_messages (id,lead_id,channel,stage,sent_by,outcome,note) VALUES (?,?,?,?,?,?,?)')
     .run(newId(), l.id, 'note', now.stage, who, 'logged', `Reopened — back at "${label}"${l.declined_reason ? ' · was closed as: ' + l.declined_reason : ''}${quoteNote}`);
-  res.json({ ok: true, stage: now.stage, label });
+  return { ok: true, stage: now.stage, label };
+}
+router.reopenLead = reopenLead;          // a repeat enquiry reopens a recently closed lead (utils/leadDedupe.js)
+router.post('/:id/reopen', (req, res) => {
+  const l = db.prepare('SELECT * FROM leads WHERE id=?').get(req.params.id);
+  if (!l) return res.status(404).json({ error: 'not found' });
+  if (l.status !== 'Lost') return res.status(409).json({ error: 'This enquiry is not closed.' });
+  res.json(reopenLead(l, req.user ? (req.user.name || req.user.username) : ''));
 });
 
 // The sample-quote message for this lead: link to the current sample plus wording the rep
