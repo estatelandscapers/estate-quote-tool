@@ -897,11 +897,13 @@ async function leadsSummary(v) {
   if (!STAGE_PHASE) { STAGE_PHASE = {}; (stageData.stages || []).forEach(s => STAGE_PHASE[s.id] = s.phase); }
   const today = localYmd();
   const tile = (key, label, value, note, hero) => `<div class="stat ${hero ? 'hero' : ''} tap" data-fig="${key}" role="button" tabindex="0"><div class="k">${label}</div><div class="v">${value}</div>${note ? `<div class="n">${note}</div>` : ''}</div>`;
+  setTimeout(() => { const ra = $('#relAlert'); if (ra) ra.addEventListener('click', () => { state.tab = 'jobs'; state.scrollY = 0; shell(); }); }, 0);
   setTimeout(() => { const la = $('#lockAlert'); if (la) la.addEventListener('click', () => { state.leadsSub = 'calendar'; state.leadPhase = null; leadsTab(v); }); }, 0);
   const open = board.cards.length;
   const byPhase = {}; board.cards.forEach(c => byPhase[c.phase] = (byPhase[c.phase] || 0) + 1);
   $('#leadBody').innerHTML = `
     <div class="card"><h2>Lead pipeline</h2><div class="sub">Drag a card to move it a step — it holds there until new evidence (a quote, drawings, a discovery call) moves it on. Each column scrolls, searches and sorts on its own. Won needs a signed quote or a PO, from the quote page.</div><div class="rule"></div>
+      ${board.release && board.release.count ? `<button type="button" class="lockalert" id="relAlert"><b>Critical: ${board.release.count} job${board.release.count === 1 ? '' : 's'} not ready for site</b><span>${board.release.unreleased.length ? `Signed but not released: ${esc(board.release.unreleased.join(', '))}. ` : ''}${board.release.startRisk.length ? `Starting with no live site: ${esc(board.release.startRisk.join(', '))}.` : ''}</span><em>Open Projects ›</em></button>` : ''}
       ${board.lockin && board.lockin.due ? `<button type="button" class="lockalert" id="lockAlert"><b>Critical: lock in ${esc(board.lockin.label.split(' ')[0])}'s site visit times</b><span>${board.lockin.open} of ${board.lockin.total} client${board.lockin.total === 1 ? '' : 's'} still waiting on an arrival window for ${esc(board.lockin.label)}${board.lockin.isToday ? ', which is today' : ''}. Set the route and send them.</span><em>Open →</em></button>` : ''}
       ${(board.toClose || []).map(p => `<div class="closebar"><div><b>${esc(p.by ? p.by.quoteNumber : '')} is signed — close ${esc(p.quoteNumber)} as its predecessor?</b>
         <span>${esc(p.client || '')} · ${esc(p.quoteNumber)} (${p.value != null ? money(p.value) : '—'}) was replaced by ${esc(p.by ? p.by.quoteNumber : '')} (${p.by && p.by.value != null ? money(p.by.value) : '—'}, ${p.by ? methodWord(p.by.method) : ''} ${esc(p.by ? sydTime(p.by.signedAt) : '')}). Only ${esc(p.by ? p.by.quoteNumber : '')} counts as won. ${p.carry && (p.carry.po || p.carry.selections) ? 'Closing moves ' + [p.carry.po ? 'PO ' + esc(p.carry.po.number) : '', p.carry.selections ? p.carry.selections + ' selection' + (p.carry.selections === 1 ? '' : 's') : ''].filter(Boolean).join(' and ') + ' across.' : ''}</span></div>
@@ -3349,8 +3351,84 @@ function renderChecklist(checklist) {
 }
 
 // ---------------- JOBS (won register + FY close) ----------------
+// v62: a job's budget. Drafted from the signed quote's costing less the target saving; an admin
+// adjusts it, sets the start date and approves, which releases the job to site. Non-admins see
+// the days only. Rules: server/utils/budget.js, BUDGETS.md.
+const shortDay = d => d ? new Date(d + 'T00:00:00Z').toLocaleDateString('en-AU', { timeZone: 'UTC', day: 'numeric', month: 'short' }) : '';
+async function budgetDialog(quoteId, done) {
+  document.querySelectorAll('.modal-bg.budbg').forEach(x => x.remove());
+  const bg = document.createElement('div'); bg.className = 'modal-bg budbg';
+  bg.innerHTML = `<div class="modal" style="max-width:720px;" role="dialog" aria-modal="true"><div class="loading">Loading…</div></div>`;
+  document.body.appendChild(bg);
+  const close = () => { bg.remove(); if (done) done(); };
+  bg.addEventListener('click', e => { if (e.target === bg) close(); });
+  const box = $('.modal', bg), admin = isAdmin();
+  const post = (path, body, method) => api('/budgets/' + quoteId + path, { method: method || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const draw = b => {
+    if (!b || b.error) { box.innerHTML = `<p>${esc((b && b.error) || 'Could not load.')}</p><button class="btn btn-ghost" id="bd_x">Close</button>`; $('#bd_x', box).addEventListener('click', close); return; }
+    const locked = b.approved, ro = locked || !admin ? 'disabled' : '';
+    const head = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;"><div><h2 style="margin:0 0 3px;">${admin ? 'Budget' : 'Job brief'} · ${esc(b.quoteNumber)}</h2><div class="sub">${esc(b.client || '')}${b.address ? ' · ' + esc(b.address) : ''}</div></div><button class="btn btn-ghost btn-sm" id="bd_x">Close</button></div>`;
+    if (!b.exists) {
+      box.innerHTML = `${head}<div class="rule"></div><p class="muted">This job was signed before budgets were introduced, so nothing is held for it. ${admin ? 'You can still add a budget to it.' : ''}</p>${admin ? '<button class="btn btn-blue" id="bd_make">Draft a budget from the quote</button>' : ''}`;
+      $('#bd_x', box).addEventListener('click', close);
+      if (admin) $('#bd_make', box).addEventListener('click', async () => draw(await post('/draft')));
+      return;
+    }
+    const state2 = locked ? `<span class="tag tag-accepted">Approved${b.approvedBy ? ' by ' + esc(b.approvedBy) : ''}</span>` : b.required ? '<span class="tag tag-rem">Not released</span>' : '<span class="tag tag-draft">Draft</span>';
+    box.innerHTML = `${head}
+      <div style="margin:8px 0;">${state2} ${b.smallJob ? '<span class="tag tag-draft">small job · short site routine</span>' : ''} ${b.site ? `<span class="muted" style="font-size:11.5px;">Site tool: ${b.site.live ? 'site is live' : 'site not started'}${b.site.supervisor ? ' · ' + esc(b.site.supervisor) : ' · no supervisor yet'}</span>` : ''}</div>
+      ${admin ? `<table class="budtab"><thead><tr><th>Category</th><th class="right">Costed in the quote</th><th class="right">Budget</th></tr></thead><tbody>
+        ${b.kinds.filter(k => k.costed || k.budget).map(k => `<tr><td>${esc(k.label)}</td><td class="right">${money(k.costed)}</td><td class="right"><input type="number" min="0" step="1" data-bk="${k.key}" value="${k.budget}" ${ro} style="width:120px;text-align:right;"></td></tr>`).join('')}
+        <tr style="font-weight:800;"><td>Total</td><td class="right">${money(b.costedTotal)}</td><td class="right" id="bd_tot">${money(b.budgetTotal)}</td></tr></tbody></table>
+      <div class="grid4" style="margin-top:10px;">
+        <div class="stat"><div class="k">Contract ex GST</div><div class="v">${money(b.sellExGst)}</div></div>
+        <div class="stat"><div class="k">Margin as costed</div><div class="v">${b.costedMarginPct != null ? b.costedMarginPct + '%' : '—'}</div></div>
+        <div class="stat goodbox"><div class="k">Margin at budget</div><div class="v" id="bd_mg">${b.budgetMarginPct != null ? b.budgetMarginPct + '%' : '—'}</div></div>
+        <div class="stat"><div class="k">Target saving</div><div class="v"><input type="number" id="bd_pct" min="0" max="50" step="0.5" value="${b.savingPct}" ${ro} style="width:70px;font:inherit;font-weight:800;"> %</div><div style="font-size:10px;color:var(--grey);">changing it re-works every line</div></div>
+      </div>` : ''}
+      <div class="grid4" style="margin-top:10px;">
+        <div class="field"><label for="bd_days">Crew days allowed</label><input id="bd_days" type="number" min="0" step="0.5" value="${b.crewDays}" ${ro}><div class="muted" style="font-size:10.5px;">quote costed ${b.costedCrewDays} · crew of ${b.crew}</div></div>
+        <div class="field"><label>Subcontractor days</label><input value="${b.subDays || 0}" disabled></div>
+        <div class="field"><label for="bd_start">Start date <span class="reqmark">required</span></label><input id="bd_start" type="date" value="${esc(b.startDate || '')}" ${ro}><div class="muted" style="font-size:10.5px;">the site goes live this day</div></div>
+        <div class="field"><label for="bd_small">Site routine</label><select id="bd_small" ${ro}><option value="auto" ${!b.smallJobSet ? 'selected' : ''}>Automatic (${b.smallJob && !b.smallJobSet ? 'short' : b.smallJobSet ? '2 days or less = short' : 'full'})</option><option value="1" ${b.smallJobSet && b.smallJob ? 'selected' : ''}>Short: daily steps only</option><option value="0" ${b.smallJobSet && !b.smallJob ? 'selected' : ''}>Full routine</option></select></div>
+      </div>
+      <div class="field"><label for="bd_notes">Notes for site (printed on both copies)</label><textarea id="bd_notes" rows="2" ${ro}>${esc(b.notes || '')}</textarea></div>
+      <details style="margin:6px 0 10px;"><summary style="cursor:pointer;font-weight:700;font-size:12.5px;">Scope (${b.lines.length} items)</summary><div style="overflow-x:auto;"><table class="budtab"><thead><tr><th>Item</th><th class="right">Qty</th><th class="right">Hours</th>${admin ? '<th class="right">Costed</th>' : ''}</tr></thead><tbody>
+        ${b.lines.map(l => `<tr><td>${l.code ? `<b>${esc(l.code)}</b> ` : ''}${esc(l.name)}</td><td class="right">${l.qty != null ? l.qty : ''} ${esc(l.unit || '')}</td><td class="right">${l.hours || ''}</td>${admin ? `<td class="right">${money(l.cost)}</td>` : ''}</tr>`).join('')}</tbody></table></div></details>
+      <div class="secerr" id="bd_err" role="alert"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;align-items:center;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">${admin ? `<a class="btn btn-ghost btn-sm" href="/api/budgets/${esc(quoteId)}/print?copy=office" target="_blank" rel="noopener">Office copy (with cost)</a>` : ''}<a class="btn btn-ghost btn-sm" href="/api/budgets/${esc(quoteId)}/print?copy=site" target="_blank" rel="noopener">Site copy (no cost)</a></div>
+        ${!admin ? '' : locked ? `<button class="btn btn-ghost" id="bd_reopen">Reopen to change</button>` : `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-ghost btn-sm" id="bd_rebuild" title="Throw away edits and work it out again from the quote">Reset from quote</button><button class="btn btn-ghost" id="bd_save">Save draft</button><button class="btn btn-blue" id="bd_ok">Approve and release to site</button></div>`}
+      </div>`;
+    $('#bd_x', box).addEventListener('click', close);
+    if (!admin) return;
+    const err = m => { const e = $('#bd_err', box); e.textContent = m || ''; e.style.display = m ? 'block' : 'none'; };
+    if (locked) { $('#bd_reopen', box).addEventListener('click', async () => { if (!confirm('Reopen this budget? The job goes back to "Not released" until you approve it again. A site that is already live stays live.')) return; draw(await post('/reopen')); }); return; }
+    const body = () => { const o = { budget: {}, crewDays: $('#bd_days', box).value, startDate: $('#bd_start', box).value, notes: $('#bd_notes', box).value, savingPct: $('#bd_pct', box).value };
+      const sm = $('#bd_small', box).value; o.smallJob = sm === 'auto' ? 'auto' : sm === '1';
+      box.querySelectorAll('[data-bk]').forEach(i => { o.budget[i.dataset.bk] = i.value; }); return o; };
+    const retotal = () => { let t = 0; box.querySelectorAll('[data-bk]').forEach(i => { t += parseFloat(i.value) || 0; }); $('#bd_tot', box).textContent = money(t); $('#bd_mg', box).textContent = b.sellExGst > 0 ? (Math.round((b.sellExGst - t) / b.sellExGst * 1000) / 10) + '%' : '—'; };
+    box.querySelectorAll('[data-bk]').forEach(i => i.addEventListener('input', retotal));
+    $('#bd_pct', box).addEventListener('change', async () => { const r = await post('', { savingPct: $('#bd_pct', box).value, startDate: $('#bd_start', box).value, notes: $('#bd_notes', box).value }, 'PUT'); if (r.error) return err(r.error); draw(r); });
+    $('#bd_save', box).addEventListener('click', async () => { const o = body(); delete o.savingPct; const r = await post('', o, 'PUT'); if (r.error) return err(r.error); toast('Draft saved'); draw(r); });
+    $('#bd_rebuild', box).addEventListener('click', async () => { if (!confirm('Work the budget out again from the quote? Your edits to the amounts and days are replaced.')) return; draw(await post('/draft', { rebuild: true })); });
+    $('#bd_ok', box).addEventListener('click', async () => {
+      const o = body(); delete o.savingPct;
+      if (!o.startDate) return err('Set the start date. The site goes live on that day.');
+      const r = await post('/approve', o); if (r.error) return err(r.error);
+      toast(`${b.quoteNumber} released · starts ${shortDay(r.startDate)}`); draw(r);
+    });
+  };
+  draw(await api('/budgets/' + quoteId));
+}
 async function jobsTab(v) {
-  const data = await api('/jobs?fy=' + state.jobsFy);
+  const [data, budgets, relAlerts] = await Promise.all([api('/jobs?fy=' + state.jobsFy), api('/budgets'), api('/budgets/alerts')]);
+  const bud = {}; (Array.isArray(budgets) ? budgets : []).forEach(b => { bud[b.quoteId] = b; });
+  const relChip = jb => { const b = bud[jb.id]; if (!b || jb.jobStatus === 'complete' || jb.replacedBy) return '';
+    const site = b.site ? (b.site.live ? `Site live${b.site.supervisor ? ' · ' + esc(b.site.supervisor) : ''}` : `Site not started${b.site.supervisor ? ' · ' + esc(b.site.supervisor) : ' · no supervisor'}`) : (b.required ? 'No site yet' : '');
+    if (b.required && !b.released) return `<br><span class="tag tag-rem" title="Signed, but an admin has not approved the budget and start date. The purchase order cannot be issued and the site stays closed.">Not released</span>`;
+    if (b.status === 'approved') return `<br><span class="tag tag-accepted" title="Budget approved">Released${b.startDate ? ' · starts ' + esc(shortDay(b.startDate)) : ''}</span>${b.smallJob ? ' <span class="tag tag-draft" title="2 crew days or less: the site runs the short daily routine">small job</span>' : ''}${site ? `<br><span class="muted" style="font-size:10.5px;">${site}</span>` : ''}`;
+    return b.status === 'draft' ? `<br><span class="tag tag-draft">Budget in draft</span>` : ''; };
   const fys = data.fys || [];
   v.innerHTML = `<div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
@@ -3361,7 +3439,10 @@ async function jobsTab(v) {
       </div>
     </div>
     <div class="rule"></div>
-    <div class="legend" style="margin-bottom:6px;">Showing <b>${state.incGst ? 'INCLUDING' : 'EXCLUDING'} GST</b>. Margins are calculated ex-GST either way.</div>
+    ${relAlerts && relAlerts.count ? `<div class="relbox"><b>Not ready for site</b>
+      ${(relAlerts.unreleased || []).map(x => `<div>• <b>${esc(x.quoteNumber)}</b> ${esc(x.client || '')}: signed ${x.days ? x.days + ' day' + (x.days === 1 ? '' : 's') + ' ago' : 'today'}, budget not approved. ${isAdmin() ? `<button class="btn btn-blue btn-sm" data-bud="${esc(x.quoteId)}">Set budget</button>` : ''}</div>`).join('')}
+      ${(relAlerts.startRisk || []).map(x => `<div>• <b>${esc(x.quoteNumber)}</b> ${esc(x.client || '')}: ${x.started ? 'started' : 'starts'} ${esc(shortDay(x.startDate))}, but ${esc(x.why)}. Fix it in the Site Management Tool.</div>`).join('')}</div>` : ''}
+    <div class="legend" style="margin-bottom:6px;">Showing <b>${state.incGst ? 'INCLUDING' : 'EXCLUDING'} GST</b>. Margins are calculated ex-GST either way. A job signed from now on is <b>not released</b> to site until an admin approves its budget and start date.</div>
     <table class="resp"><thead><tr><th>Quote</th><th>Client</th><th>FY</th><th>Package</th>${isAdmin() ? `<th class="right">Sell ${state.incGst ? 'inc' : 'ex'} GST</th><th class="right">Forecast cost</th><th class="right">Forecast GM</th><th class="right">Cost to date</th><th class="right">Projected final</th><th class="right">Projected GM</th><th>Drift</th>` : ''}<th>Status</th><th></th></tr></thead><tbody>
     ${(data.jobs || []).map(jb => {
       return `<tr><td data-l="Quote"><b>${esc(jb.quoteNumber)}</b></td><td data-l="Client">${esc(jb.client || '')}</td><td data-l="FY">${esc(jb.fy || '')}</td><td>${esc(jb.tier || '')}${jb.mixed ? ' <span class="tag t-up">mixed</span>' : ''}</td>
@@ -3372,8 +3453,8 @@ async function jobsTab(v) {
       <td class="right">${jb.projectedCost != null ? money(jb.projectedCost * (state.incGst ? 1.1 : 1)) : '—'}</td>
       <td class="right"><b style="color:${jb.projectedGMPct == null ? 'var(--grey)' : jb.projectedGMPct >= (jb.forecastGMPct || 0) ? 'var(--green)' : 'var(--red)'};">${jb.projectedGMPct != null ? jb.projectedGMPct + '%' : '—'}</b></td>
       <td>${jb.driftPts == null ? '<span class="muted">—</span>' : `<span class="tag ${jb.driftPts >= 0 ? 'tag-accepted' : 'tag-superseded'}">${jb.driftPts > 0 ? '+' : ''}${jb.driftPts} pts</span>`}</td>`}
-      <td><span class="tag ${jb.jobStatus === 'complete' ? 'tag-closed' : 'tag-open'}">${jb.jobStatus}</span>${jb.replacedBy ? `<br><span class="tag tag-superseded" title="A newer revision of this quote has been signed">replaced by ${esc(jb.replacedBy.quoteNumber)}</span>` : ''}</td>
-      <td class="right">${jb.replacedBy && isAdmin() ? `<button class="btn btn-danger btn-sm" data-close-old="${jb.id}" data-by="${jb.replacedBy.id}" data-by-num="${esc(jb.replacedBy.quoteNumber)}" title="Close this job — it was replaced by ${esc(jb.replacedBy.quoteNumber)}">Close ${esc(jb.quoteNumber)}</button> ` : ''}${jb.poId ? `<button class="btn btn-ghost btn-sm" data-po="${jb.poId}">PO</button>` : ''}</td></tr>`;
+      <td><span class="tag ${jb.jobStatus === 'complete' ? 'tag-closed' : 'tag-open'}">${jb.jobStatus}</span>${relChip(jb)}${jb.replacedBy ? `<br><span class="tag tag-superseded" title="A newer revision of this quote has been signed">replaced by ${esc(jb.replacedBy.quoteNumber)}</span>` : ''}</td>
+      <td class="right">${!jb.replacedBy ? `<button class="btn btn-ghost btn-sm" data-bud="${jb.id}" title="${isAdmin() ? 'Budget, start date and release to site' : 'Days allowed and the site copy'}">${isAdmin() ? 'Budget' : 'Job brief'}</button> ` : ''}${jb.replacedBy && isAdmin() ? `<button class="btn btn-danger btn-sm" data-close-old="${jb.id}" data-by="${jb.replacedBy.id}" data-by-num="${esc(jb.replacedBy.quoteNumber)}" title="Close this job — it was replaced by ${esc(jb.replacedBy.quoteNumber)}">Close ${esc(jb.quoteNumber)}</button> ` : ''}${jb.poId ? `<button class="btn btn-ghost btn-sm" data-po="${jb.poId}">PO</button>` : ''}</td></tr>`;
     }).join('') || '<tr><td colspan="12" class="muted">No jobs won yet.</td></tr>'}</tbody></table>
     ${!isAdmin() ? '' : `<div class="grid4" style="margin-top:12px;">
       <div class="stat"><div class="k">Gross margin (before overheads)</div><div class="v">${(data.summary || {}).grossPct || 0}%</div></div>
@@ -3389,6 +3470,7 @@ async function jobsTab(v) {
   $('#fySel').addEventListener('change', e => { state.jobsFy = e.target.value; jobsTab(v); });
   $('#gstTog').addEventListener('change', e => { state.incGst = e.target.checked; jobsTab(v); });
   v.querySelectorAll('[data-po]').forEach(b => b.addEventListener('click', () => { state.tab = 'po'; state.poId = b.dataset.po; shell(); }));
+  v.querySelectorAll('[data-bud]').forEach(b => b.addEventListener('click', () => budgetDialog(b.dataset.bud, () => jobsTab(v))));
   v.querySelectorAll('[data-close-old]').forEach(b => b.addEventListener('click', async () => {
     if (!confirm(`Close this job as superseded by ${b.dataset.byNum}?\n\nIt stops counting in Projects, Selections and revenue. The signed contract record is kept.`)) return;
     const r = await api(`/quotes/${b.dataset.closeOld}/supersede`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ byId: b.dataset.by }) });

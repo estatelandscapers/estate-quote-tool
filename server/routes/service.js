@@ -75,6 +75,8 @@ function jobRow(q) {
     selectionsLocked: !!q.selections_locked,
     totals,
     supersededAt: q.superseded_at || null, supersededBy: newer ? newer.quote_number : null,
+    // Has the office released this job to site (budget and start date approved)? No dollars here.
+    release: q.status === 'accepted' ? require('../utils/budget').release(q) : null,
     createdAt: q.created_at, updatedAt: q.updated_at,
   };
 }
@@ -132,7 +134,17 @@ router.get('/jobs/:id', (req, res) => {
       qty: it.qty, unit: it.custom_unit || it.punit, selectedTier: it.scope === 1 ? tierOf(it) : null,
       instanceNo: it.instance_no || 1, locationNote: it.location_note || null }));
   out.purchaseOrders = db.prepare('SELECT * FROM purchase_orders WHERE quote_id=? ORDER BY revision').all(q.id).map(p => poView(p));
+  // The site copy of the budget: quantities and days per item, never a price.
+  try { const v = require('../utils/budget').view(q, { money: false }); if (v.exists) out.siteBudget = { crewDays: v.crewDays, subDays: v.subDays, crew: v.crew, hoursPerDay: v.hoursPerDay, smallJob: v.smallJob, startDate: v.approved ? v.startDate : null, approved: v.approved, notes: v.notes, lines: v.lines }; } catch (e) {}
   res.json(out);
+});
+
+// The site tool tells us what it has for a job: its site, whether it is live, who supervises it.
+// PUT /jobs/:id/site  { siteId, name, status, live, supervisor, startDate, shortJob }
+router.put('/jobs/:id/site', (req, res) => {
+  const q = db.prepare('SELECT * FROM quotes WHERE id=? OR quote_number=?').get(req.params.id, req.params.id);
+  if (!q || q.is_sample) return res.status(404).json({ error: 'not found' });
+  res.json(require('../utils/budget').siteReport(q, req.body || {}));
 });
 
 router.get('/vendors', (req, res) => {

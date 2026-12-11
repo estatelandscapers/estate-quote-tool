@@ -718,6 +718,7 @@ router.post('/:id/mark-won', (req, res) => {
     } catch (e) { return res.status(400).json({ error: 'Could not read the attached file.' }); }
   }
   const who = req.user.name || req.user.username;
+  setTimeout(() => { try { require('../utils/budget').ensureDrafts(); } catch (e) {} }, 1500);   // won: draft its budget for the office
   db.prepare(`UPDATE quotes SET status='accepted', accepted_package=?, accepted_at=?, won_method='manual', won_how=?, won_ref=?, won_approved_by=?, won_note=?,
       won_value=?, won_file=?, won_file_name=?, won_file_mime=?, won_file_sha256=?, won_marked_by=?, won_prev_status=?, won_reverted_at=NULL,
       lost_at=NULL, lost_reason=NULL, link_off=1, updated_at=datetime('now') WHERE id=?`)

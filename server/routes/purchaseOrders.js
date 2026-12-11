@@ -183,7 +183,12 @@ router.put('/:id/vendor-status/:vid', (req, res) => {
   db.prepare('UPDATE po_vendors SET status=? WHERE id=?').run(s, v.id);
   res.json({ ok: true });
 });
+// A purchase order cannot be issued (printed for site or a supplier) until the job is released:
+// an admin has approved its budget and start date. See utils/budget.js.
+const releaseBlock = poId => { const po = db.prepare('SELECT quote_id FROM purchase_orders WHERE id=?').get(poId); return po ? require('../utils/budget').blocked(po.quote_id) : null; };
+const notReleasedPage = why => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Not released</title><div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:60px auto;padding:0 20px;line-height:1.5"><h2>This job is not released yet</h2><p>${String(why).replace(/[<>&]/g, '')}</p><p>Once the budget is approved, this purchase order can be printed.</p></div>`;
 router.post('/:id/print', (req, res) => {
+  const why = releaseBlock(req.params.id); if (why) return res.status(409).json({ error: why, notReleased: true });
   db.prepare('INSERT INTO po_prints (id,po_id,printed_by) VALUES (?,?,?)').run(newId(), req.params.id, (req.body || {}).by || (req.user ? req.user.name : 'Team'));
   res.json({ ok: true });
 });
@@ -240,6 +245,7 @@ function printPage(title, bodyHtml) {
 router.get('/:id/print/site', (req, res) => {
   const po = db.prepare('SELECT * FROM purchase_orders WHERE id=?').get(req.params.id);
   if (!po) return res.status(404).send('not found');
+  { const why = releaseBlock(po.id); if (why) return res.status(409).type('html').send(notReleasedPage(why)); }
   const v = poView(po, false);
   const company = `${settingGet('company_name')} · ${settingGet('company_abn')} · ${settingGet('company_lic')}`;
   let html = `<div class="hd"><h1>ESTATE LANDSCAPERS</h1><div class="muted">${company}</div></div>
@@ -263,6 +269,7 @@ router.get('/:id/print/vendor/:vid', (req, res) => {
   const po = db.prepare('SELECT * FROM purchase_orders WHERE id=?').get(req.params.id);
   const pv = db.prepare('SELECT * FROM po_vendors WHERE id=?').get(req.params.vid);
   if (!po || !pv) return res.status(404).send('not found');
+  { const why = releaseBlock(po.id); if (why) return res.status(409).type('html').send(notReleasedPage(why)); }
   const items = db.prepare("SELECT * FROM po_items WHERE po_id=? AND removed=0 AND kind!='site' AND vendor_name=? ORDER BY sort_order").all(po.id, pv.vendor_name);
   const total = items.reduce((a, i) => a + i.qty * (i.unit_cost || 0), 0);
   const company = `${settingGet('company_name')} · ${settingGet('company_abn')} · ${settingGet('company_lic')} · ${settingGet('company_address') || ''}`;

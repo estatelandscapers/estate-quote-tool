@@ -303,6 +303,7 @@ router.get('/board', (req, res) => {
   let held = []; try { held = require('../utils/holds').list().sort((a, b) => String(a.until || '0').localeCompare(String(b.until || '0'))); } catch (e) {}
   res.json({ overdue, dueToday, thisWeek, undated, phaseCounts, phases: PHASES, cards: all, won, toClose, parked, held,
     parkedCount: db.prepare('SELECT COUNT(*) c FROM leads WHERE COALESCE(parked,0)=1').get().c,
+    release: (() => { try { const a = require('../utils/budget').alerts(); return { count: a.count, unreleased: a.unreleased.map(x => x.quoteNumber), startRisk: a.startRisk.map(x => x.quoteNumber) }; } catch (e) { return null; } })(),
     lockin: (() => { try { const L = require('../utils/visits').lockin(); return { date: L.date, label: L.label, due: L.due, open: L.open, total: L.total, isToday: L.isToday, dueFrom: L.dueFrom }; } catch (e) { return null; } })() });
 });
 

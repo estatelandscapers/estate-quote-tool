@@ -58,6 +58,7 @@ app.use('/api/holds', require('./routes/holds'));                   // on hold u
 app.use('/api/timeline', require('./routes/timeline'));            // works timeline (admin)          // Meta / Google Ads performance (admin)
 app.use('/api/public/hipages', require('./routes/publicHipages'));     // hipages bot pushes job photos (key-guarded)
 app.use('/api/public/marketing', require('./routes/publicMarketing')); // Google Ads script push + Meta webhooks (key-guarded)
+app.use('/api/budgets', require('./routes/budgets'));                 // job budgets and the release gate (BUDGETS.md)
 app.use('/api/purchase-orders', require('./routes/purchaseOrders').router);
 app.use('/api/inventory', require('./routes/inventory'));               // equipment register + photo-on-use log
 // Machine-to-machine API for the Site Management Tool (keyed, no session).
@@ -288,6 +289,7 @@ app.listen(PORT, () => {
   try { require('./utils/marketing').start(); } catch (e) { console.error('[marketing] failed to start:', e.message); }
   try { require('./utils/contractValue').backfill(); } catch (e) { console.error('[contract] backfill failed:', e.message); }
   try { require('./utils/holds').start(); } catch (e) { console.error('[hold] failed to start:', e.message); }
+  try { require('./utils/budget').start(); } catch (e) { console.error('[budget] failed to start:', e.message); }
 try { const LF = require('./utils/leadFiles'); LF.numberAll(); LF.startEnq(); } catch (e) { console.error('[enq] not started:', e.message); }
 try { require('./utils/visits').start(); } catch (e) { console.error('[visits] not started:', e.message); }
   try { require('./utils/sms').start(); } catch (e) { console.error('[sms] failed to start:', e.message); }
