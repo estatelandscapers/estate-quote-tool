@@ -100,7 +100,7 @@ function absorb(lead, info = {}, opts = {}) {
     const f = info.fields || {}, set = [], args = [];
     for (const k of ['phone', 'email', 'suburb', 'job_type']) if (f[k] && !l[k]) { set.push(`${k}=?`); args.push(f[k]); }
     if (f.address && streetKey(f.address) && !streetKey(l.address)) { set.push('address=?'); args.push(f.address); }
-    const today = require('./refs').sydneyParts().ymd;
+    const today = require('./refs').todoDay();           // a repeat after 4 pm is tomorrow's job, like a new enquiry
     const summary = String(info.summary || '').trim().slice(0, 4000);
     const block = `— Enquired again ${sydDate()} via ${info.source || 'unknown'} —${summary ? '\n' + summary : ''}`;
     set.push('notes=?', 'next_followup=?', 'repeat_count=COALESCE(repeat_count,0)+1', "last_repeat_at=datetime('now')", "updated_at=datetime('now')");

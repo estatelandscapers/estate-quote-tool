@@ -314,6 +314,22 @@ All the best with the project.`,
 Nothing is lost. Your details stay on file. If the project comes back around, call me or reply to this message and we will pick it straight up.`,
     sms: `I have closed your {{jobshort}} enquiry for now as I could not reach you. If it comes back around, call me any time.`,
   },
+  // ---- not a board stage: the 48-hour nudge when the online estimate is barely started ----
+  // Sent by itself (email and text) when 25% or less is filled in 48 hours after the client
+  // opened it, or after the enquiry if they never opened it. The text wording is the one in
+  // Editor → Settings → Text messages ("Estimate reminder: barely started").
+  estnudge: {
+    close: 'Kind regards',
+    subject: 'Your landscaping estimate is waiting for you',
+    body: `Thank you for your enquiry about your {{job}} project{{at_address}}. Your online estimate is still waiting to be filled in.
+
+It takes about 8 minutes and gives you a price range straight away, so you know where the project sits before anyone visits.
+
+{{estlink}}{{codeline}}
+
+If a question is unclear, or you would rather talk it through, call me and I will go through it with you.`,
+    sms: `Your online estimate is still waiting. It takes about 8 minutes and gives you a price range straight away: {{estlink}}{{codeline}} Call me if you would rather talk it through.`,
+  },
   // ---- not a board stage: the check-in sent while a job is on hold ---------------------
   holdcheckin: {
     close: 'Kind regards',
@@ -381,7 +397,7 @@ function buildMessage({ lead, stage, sender, date, time, quoteLink, quoteNumber,
     email: settingGet('company_email') || 'info@estatelandscapers.com.au',
     phone: localPhone(settingGet('company_phone') || ''),
     quotelink: quoteLink || '', quote: quoteNumber || '',
-    estlink: estLink || '', code: lead.est_code || '', ref: lead.enquiry_ref || '',
+    estlink: estLink || '', code: lead.est_code || '', ref: lead.enquiry_ref || '', codeline: '',
     ...(extra || {}),
   };
   const fill = s => String(s || '').replace(/\{\{(\w+)\}\}/g, (_, k) => vals[k] != null ? vals[k] : '');

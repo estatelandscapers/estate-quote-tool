@@ -2146,24 +2146,33 @@ async function leadConsole(v) {
         <div class="field"><label>Subject</label><input id="co_subject"></div>
         <div class="field"><label>Message (edit freely; your signature is added underneath)</label><textarea id="co_body" rows="12"></textarea></div>
       </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;margin:10px 0 8px;cursor:pointer;"><input type="checkbox" id="co_sms" ${co.canSms ? 'checked' : 'disabled'} style="width:auto;"> <span>Send a close-out text${co.canSms ? ` to ${esc(co.phone)}` : ` (${esc(co.smsWhy || 'not available')})`}${co.canSms && co.smsWhy ? ` <span class="muted" style="font-weight:500;">· ${esc(co.smsWhy)}</span>` : ''}</span></label>
+      <div id="co_smsBox">
+        <div class="field"><label>Text (edit freely; the wording for each reason is in Editor → Settings → Text messages)</label><textarea id="co_smsBody" rows="7"></textarea><div class="muted" id="co_smsN" style="font-size:11px;margin-top:3px;"></div></div>
+      </div>
       <div id="co_err" style="color:var(--red);font-size:12px;"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
         <button class="btn btn-ghost" id="co_cancel">Cancel</button>
         <button class="btn btn-danger" id="co_go">Close enquiry</button></div></div>`;
     document.body.appendChild(bg);
     let reason = pick;
-    const fill = () => { const t = co.templates[reason] || co.templates.other; bg.querySelector('#co_subject').value = t.subject; bg.querySelector('#co_body').value = t.body; bg.querySelector('#co_noteWrap').style.display = reason === 'other' ? '' : 'none'; };
+    const smsCb = bg.querySelector('#co_sms'), smsBox = bg.querySelector('#co_smsBox'), smsBody = bg.querySelector('#co_smsBody');
+    const smsN = () => { const n = smsBody.value.length; const el = bg.querySelector('#co_smsN'); el.textContent = `${n} characters · ${n <= 160 ? 1 : Math.ceil(n / 153)} text${n <= 160 ? '' : 's'}`; };
+    const fill = () => { const t = co.templates[reason] || co.templates.other; bg.querySelector('#co_subject').value = t.subject; bg.querySelector('#co_body').value = t.body; bg.querySelector('#co_noteWrap').style.display = reason === 'other' ? '' : 'none';
+      smsBody.value = (co.texts || {})[reason] || (co.texts || {}).other || ''; smsN(); };
     fill();
+    smsBody.addEventListener('input', smsN);
+    const syncSms = () => { smsBox.style.display = smsCb.checked ? '' : 'none'; }; smsCb.addEventListener('change', syncSms); syncSms();
     bg.querySelectorAll('#co_reasons .chip').forEach(c => c.addEventListener('click', () => { bg.querySelectorAll('#co_reasons .chip').forEach(x => x.classList.remove('on')); c.classList.add('on'); reason = c.dataset.r; fill(); }));
     const sendCb = bg.querySelector('#co_send'); const mailBox = bg.querySelector('#co_mail');
     const syncMail = () => { mailBox.style.display = sendCb.checked ? '' : 'none'; }; sendCb.addEventListener('change', syncMail); syncMail();
     bg.querySelector('#co_cancel').addEventListener('click', () => bg.remove());
     bg.querySelector('#co_go').addEventListener('click', async () => {
-      const go = bg.querySelector('#co_go'); go.disabled = true; go.textContent = sendCb.checked ? 'Sending…' : 'Closing…';
+      const go = bg.querySelector('#co_go'); go.disabled = true; go.textContent = sendCb.checked || smsCb.checked ? 'Sending…' : 'Closing…';
       const r = await api(`/leads/${l.id}/close`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason, note: bg.querySelector('#co_note').value, sendEmail: sendCb.checked, subject: bg.querySelector('#co_subject').value, body: bg.querySelector('#co_body').value }) });
+        body: JSON.stringify({ reason, note: bg.querySelector('#co_note').value, sendEmail: sendCb.checked, subject: bg.querySelector('#co_subject').value, body: bg.querySelector('#co_body').value, sendSms: smsCb.checked, sms: smsBody.value }) });
       if (r.error) { go.disabled = false; go.textContent = 'Close enquiry'; bg.querySelector('#co_err').textContent = r.error + (r.hint ? ' ' + r.hint : ''); return; }
-      bg.remove(); toast(r.emailed ? 'Enquiry closed, email sent to ' + r.emailed : 'Enquiry closed'); state.leadId = null; leadsTab(v);
+      bg.remove(); toast('Enquiry closed' + (r.emailed || r.texted ? ', ' + [r.emailed && 'email', r.texted && 'text'].filter(Boolean).join(' and ') + ' sent' : '') + (r.textError ? '. The text was NOT sent: ' + r.textError : '')); state.leadId = null; leadsTab(v);
     });
   });
   const sb = $('#ld_stepback'); if (sb) sb.addEventListener('click', async () => {
@@ -2180,6 +2189,26 @@ async function leadConsole(v) {
   function paintStage(id) { v.querySelectorAll('[data-stage]').forEach(x => x.classList.toggle('on', x.dataset.stage === id)); }
 
   // The online estimator: code, what the client did with it, and the signal.
+  // v63: the 48-hour estimate reminder for this lead: what it says, and a way to send it now.
+  const nudgeDialog = async () => {
+    const N = await api(`/leads/${l.id}/estimate/nudge`); if (N.error) return toast(N.error);
+    const bg = document.createElement('div'); bg.className = 'modal-bg';
+    bg.innerHTML = `<div class="modal" style="max-width:620px;"><h2 style="margin:0 0 3px;">Estimate reminder: barely started</h2>
+      <div class="sub">Sent by itself, once, 48 hours after the client opened the estimate (or after the enquiry if they never opened it), when 25% or less is filled in. This client: ${N.pct}% filled in, ${esc(N.why)}${N.dueAt && N.state === 'waiting' ? ', goes ' + esc(sydTime(N.dueAt)) : ''}.</div><div class="rule"></div>
+      <div class="alab">Email${N.canEmail ? '' : ' (no email on this lead: not sent)'}</div><div style="font-weight:700;font-size:12.5px;margin-bottom:4px;">${esc(N.message.subject)}</div><pre class="nudgepre">${esc(N.message.body)}</pre>
+      <div class="alab" style="margin-top:10px;">Text${N.canText ? '' : ' (no mobile on this lead: not sent)'}</div><pre class="nudgepre">${esc(N.message.sms)}</pre>
+      <div class="muted" style="font-size:11.5px;margin-top:6px;">The text wording is in Editor → Settings → Text messages, where this reminder can also be switched off.</div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="btn btn-ghost" id="ng_x">Close</button>${N.state !== 'sent' && (N.canEmail || N.canText) ? '<button class="btn btn-blue" id="ng_go">Send it now</button>' : ''}</div></div>`;
+    document.body.appendChild(bg);
+    bg.addEventListener('click', e => { if (e.target === bg) bg.remove(); });
+    bg.querySelector('#ng_x').addEventListener('click', () => bg.remove());
+    const go = bg.querySelector('#ng_go'); if (go) go.addEventListener('click', async () => {
+      go.disabled = true; go.textContent = 'Sending…';
+      const r = await api(`/leads/${l.id}/estimate/nudge`, { method: 'POST' });
+      if (r.error) { go.disabled = false; go.textContent = 'Send it now'; return toast(r.error); }
+      bg.remove(); toast('Reminder sent by ' + r.sent.filter(x => x.ok).map(x => x.channel).join(' and ')); leadConsole(v);
+    });
+  };
   api(`/leads/${l.id}/estimate`).then(E => {
     const box = document.getElementById('estPanel'); if (!box) return;
     const when = t => t ? sydTime(t) : '';
@@ -2206,6 +2235,11 @@ async function leadConsole(v) {
               : '<span class="muted">not sent</span>'}</td></tr>
             <tr><td class="muted">Status</td><td>${esc(E.status || 'not started')}</td></tr>
             <tr><td class="muted">Answered</td><td>${E.answered} of ${E.total} questions${E.versions ? ` · completed ${E.versions}×` : ''}</td></tr>
+            ${E.nudge && E.invited ? `<tr><td class="muted" title="One email and one text, 48 hours after the client opened the estimate (or after the enquiry if they never opened it), when 25% or less is filled in.">48-hour reminder</td><td>${
+              E.nudge.state === 'sent' ? `<span class="tag tag-accepted">sent</span> ${esc(when(E.nudge.sentAt))} ${esc(E.nudge.how || '')}`
+              : E.nudge.state === 'waiting' ? `<span class="tag tag-draft">scheduled</span> ${esc(when(E.nudge.dueAt))} · ${E.nudge.pct}% filled in, ${esc(E.nudge.why)}`
+              : E.nudge.state === 'due' ? `<span class="tag tag-draft">due</span> goes in the next few minutes (9 am to 6 pm)`
+              : `<span class="muted">not needed: ${esc(E.nudge.why)}</span>`} <a href="#" id="estNudgeView" style="white-space:nowrap;">See the message</a></td></tr>` : ''}
             ${bp ? `<tr><td class="muted">Ballpark shown</td><td>${esc(bp)}${E.history.length && E.history[E.history.length - 1].emailed ? ' · emailed' : ''}</td></tr>` : ''}
             ${E.reaction ? `<tr><td class="muted">Reaction</td><td>${esc(E.reaction)}</td></tr>` : ''}
             ${E.changed && E.changed.length ? `<tr><td class="muted">Changed since last time</td><td style="color:var(--amber);font-weight:700;">${E.changed.map(esc).join(', ')}</td></tr>` : ''}
@@ -2222,6 +2256,7 @@ async function leadConsole(v) {
     const ec = document.getElementById('estCancel'); if (ec) ec.addEventListener('click', async () => {
       await api(`/leads/${l.id}/estimate/cancel`, { method: 'POST' }); toast('Scheduled code email cancelled'); leadConsole(v);
     });
+    { const nv = document.getElementById('estNudgeView'); if (nv) nv.addEventListener('click', e => { e.preventDefault(); nudgeDialog(); }); }
     document.getElementById('estInvite').addEventListener('click', async () => {
       let email = l.email;
       if (!E.canInvite) { email = prompt('Email address to send the code to:'); if (!email) return; }

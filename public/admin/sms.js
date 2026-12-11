@@ -36,7 +36,8 @@ async function smsSettings(host) {
     <div class="muted" style="font-size:11.5px;margin-bottom:4px;">You write the middle only. Every text is sent as: <b>Hi (first name),</b> your wording, then <b>Kind regards / ${esc(s.signName || 'Smit')} / Estate Landscapers / phone</b> (a few messages use Many thanks or See you then). The counts below include those lines.</div>
     ${s.types.map(t => `<div class="sms-type" data-k="${t.key}">
       <div class="sms-head">
-        <label class="inv-switch"><input type="checkbox" class="smsOn" ${t.on ? 'checked' : ''}><span class="track"></span><span><b>${esc(t.label)}</b> <span class="muted" style="font-weight:500;">${esc(t.when)}</span></span></label>
+        ${t.manual ? `<div class="sms-manual"><b>${esc(t.label)}</b> <span class="muted" style="font-weight:500;">${esc(t.when)}</span></div>`
+          : `<label class="inv-switch"><input type="checkbox" class="smsOn" ${t.on ? 'checked' : ''}><span class="track"></span><span><b>${esc(t.label)}</b> <span class="muted" style="font-weight:500;">${esc(t.when)}</span></span></label>`}
         ${t.days != null ? `<label class="sms-days">after <input type="number" class="smsDays" min="1" max="30" step="1" value="${esc(t.days)}"> days</label>` : ''}
       </div>
       <textarea class="smsText" rows="2" maxlength="600">${esc(t.text)}</textarea>
@@ -68,7 +69,7 @@ async function smsSettings(host) {
   });
   host.querySelector('#smsSave').addEventListener('click', async () => {
     const body = { mode: modeNow, signName: host.querySelector('#smsSign').value, dailyCap: (host.querySelector('#smsCap') || {}).value, trialNumbers: host.querySelector('#smsTrial').value,
-      types: [...host.querySelectorAll('.sms-type')].map(box => ({ key: box.dataset.k, on: box.querySelector('.smsOn').checked, text: box.querySelector('.smsText').value, days: box.querySelector('.smsDays') ? box.querySelector('.smsDays').value : undefined })) };
+      types: [...host.querySelectorAll('.sms-type')].map(box => ({ key: box.dataset.k, on: box.querySelector('.smsOn') ? box.querySelector('.smsOn').checked : undefined, text: box.querySelector('.smsText').value, days: box.querySelector('.smsDays') ? box.querySelector('.smsDays').value : undefined })) };
     const r = await api('/sms', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
     if (!r || r.error) return toast((r && r.error) || 'Could not save');
     toast('Text message settings saved'); smsSettings(host);

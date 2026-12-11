@@ -141,7 +141,7 @@ router.post('/enquiry', async (req, res) => {
     db.prepare(`INSERT INTO leads (id,name,phone,email,address,source,notes,status,stage,next_followup,job_type,suburb,call_answers,docs_channel)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, name, phone, email, address, 'Our website', noteLines, 'New', 'call1',
-        sydneyParts().ymd, jobType, suburb, JSON.stringify(prefill), 'website');   // call them today, Sydney date
+        require('../utils/refs').todoDay(), jobType, suburb, JSON.stringify(prefill), 'website');   // today's list, or the next working day's after 4 pm
     if (rep.link) DEDUPE.noteEarlier(id, rep.link);
     }
     if (smallProject) db.prepare('UPDATE leads SET small_project=1 WHERE id=?').run(id);

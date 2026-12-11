@@ -86,7 +86,7 @@ router.post('/start', async (req, res) => {
       db.prepare(`INSERT INTO leads (id,name,phone,email,address,source,notes,status,stage,next_followup,job_type,suburb,call_answers,docs_channel,enquiry_ref)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .run(id, name, phone, email, '', 'Our website', `${ref} · RESIDENTIAL enquiry via the online estimator`, 'New', 'call1',
-          sydneyParts().ymd, '', suburb, JSON.stringify({ _prefill: { source: 'Our website', name, phone, email, suburb, enquiry_ref: ref, audience: 'residential', confirmed: {} } }), 'website', ref);
+          require('../utils/refs').todoDay(), '', suburb, JSON.stringify({ _prefill: { source: 'Our website', name, phone, email, suburb, enquiry_ref: ref, audience: 'residential', confirmed: {} } }), 'website', ref);
       try { require('../utils/marketing').captureAttribution(id, { utm: b.utm, gclid: b.gclid, fbclid: b.fbclid }); } catch (e) { console.log('[attribution] estimator lead', id, 'failed:', e.message); }
       l = db.prepare('SELECT * FROM leads WHERE id=?').get(id);
       if (rep.link) DEDUPE.noteEarlier(id, rep.link);
@@ -139,7 +139,7 @@ router.post('/start-now', async (req, res) => {
       db.prepare(`INSERT INTO leads (id,name,phone,email,address,source,notes,status,stage,next_followup,job_type,suburb,call_answers,docs_channel,enquiry_ref)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .run(id, name, phone, email, address, 'Our website', `${ref} · RESIDENTIAL enquiry via the online estimate page`, 'New', 'call1',
-          sydneyParts().ymd, '', suburb, JSON.stringify({ _prefill: { source: 'Our website', name, phone, email, suburb, address, enquiry_ref: ref, audience: 'residential', confirmed: {} } }), 'website', ref);
+          require('../utils/refs').todoDay(), '', suburb, JSON.stringify({ _prefill: { source: 'Our website', name, phone, email, suburb, address, enquiry_ref: ref, audience: 'residential', confirmed: {} } }), 'website', ref);
       try { require('../utils/marketing').captureAttribution(id, { utm: b.utm, gclid: b.gclid, fbclid: b.fbclid }); } catch (e) { console.log('[attribution] estimator lead', id, 'failed:', e.message); }
       l = db.prepare('SELECT * FROM leads WHERE id=?').get(id);
       if (rep.link) DEDUPE.noteEarlier(id, rep.link);

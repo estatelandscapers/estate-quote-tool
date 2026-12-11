@@ -519,7 +519,7 @@ async function handleMetaLead(leadgenId, pageId) {
   const id = newId(), ref = nextRef();
   const notes = [`${ref} · Meta lead ad${L.campaign_name ? ' · ' + L.campaign_name : ''}${L.ad_name ? ' · ad "' + L.ad_name + '"' : ''}`, ...other].join('\n');
   db.prepare(`INSERT INTO leads (id,name,phone,email,address,source,notes,status,stage,next_followup,job_type,suburb,call_answers,enquiry_ref,channel,campaign_ref,click_id)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, name, phone, email, address, L.platform === 'ig' ? 'Instagram' : 'Facebook', notes, 'New', 'call1', sydneyParts().ymd, '', suburb,
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, name, phone, email, address, L.platform === 'ig' ? 'Instagram' : 'Facebook', notes, 'New', 'call1', require('./refs').todoDay(), '', suburb,
     JSON.stringify({ _prefill: { source: 'Facebook', name, phone, email, suburb, address, enquiry_ref: ref, confirmed: {} } }), ref, 'meta', L.campaign_id || null, 'fbl:' + leadgenId);
   if (rep.link) DEDUPE().noteEarlier(id, rep.link);
   try { require('./push').notify({ title: `New Meta lead: ${name}`, body: [suburb, phone].filter(Boolean).join(' · ') + ` · ${ref}`, url: '/admin/?lead=' + id, tag: 'lead-' + id }).catch(() => {}); } catch (e) {}
@@ -555,7 +555,7 @@ function handleGoogleLead(b = {}) {
   const id = newId(), ref = nextRef();
   const notes = [`${ref} · Google lead form${campName ? ' · ' + campName : camp ? ' · campaign ' + camp : ''}${b.is_test ? ' · TEST' : ''}`, ...extra].join('\n');
   db.prepare(`INSERT INTO leads (id,name,phone,email,address,source,notes,status,stage,next_followup,job_type,suburb,call_answers,enquiry_ref,channel,campaign_ref,click_id)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, name, phone, email, address, 'Google Ads', notes, 'New', 'call1', sydneyParts().ymd, '', suburb,
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, name, phone, email, address, 'Google Ads', notes, 'New', 'call1', require('./refs').todoDay(), '', suburb,
     JSON.stringify({ _prefill: { source: 'Google Ads', name, phone, email, suburb, address, enquiry_ref: ref, confirmed: {} } }), ref, 'google', camp, 'gl:' + leadId);
   if (rep.link) DEDUPE().noteEarlier(id, rep.link);
   try { require('./push').notify({ title: `New Google lead: ${name}`, body: [suburb, phone].filter(Boolean).join(' · ') + ` · ${ref}`, url: '/admin/?lead=' + id, tag: 'lead-' + id }).catch(() => {}); } catch (e) {}

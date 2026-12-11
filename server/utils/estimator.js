@@ -126,8 +126,84 @@ async function runScheduler() {
     catch (e) { console.log('[estimator] scheduled invite failed:', e.message); }
   }
 }
+// ---- the 48-hour nudge: 25% or less of the estimate filled in (v63) ------------------------------
+// Clock starts when the client first opened the estimator; if they never did, when they were
+// invited (the enquiry). 48 hours later, between 9 am and 6 pm Sydney, they get one email and
+// one text. Once only. Not after the estimate is finished, the lead is closed, won or parked,
+// and not for enquiries that came in before this was switched on.
+for (const c of ['est_nudged_at TEXT', 'est_nudge_how TEXT']) { try { db.exec(`ALTER TABLE leads ADD COLUMN ${c}`); } catch (e) {} }
+const NUDGE_PCT = 25;
+const nudgeOn = () => settingGet('sms_on_est_nudge') === '1';
+const nudgeHours = () => { const d = parseFloat(settingGet('sms_days_est_nudge')); return (isFinite(d) && d > 0 ? d : 2) * 24; };
+function nudgeState(l) {
+  const sessions = sessionsFor(l.id);
+  const a = answersOf(l), ac = answeredCount(a.current || {});
+  const pct = ac.total ? Math.round(100 * ac.answered / ac.total) : 0;
+  const done = ['completed', 'booked'].includes(l.est_status) || !!a.completedAt || sessions.some(s => s.reached_ballpark);
+  const opened = sessions.length ? sessions.reduce((m, s) => s.started_at < m ? s.started_at : m, sessions[0].started_at) : null;
+  const anchor = opened || l.est_invited_at || null;
+  const dueAt = anchor ? new Date(ms(anchor) + nudgeHours() * 3600e3).toISOString() : null;
+  const closed = ['Won', 'Lost'].includes(l.status) || !!l.parked;
+  let state, why;
+  if (l.est_nudged_at) { state = 'sent'; why = `sent ${l.est_nudge_how || ''}`.trim(); }
+  else if (!nudgeOn()) { state = 'off'; why = 'switched off in Editor → Settings → Text messages'; }
+  else if (!l.est_invited_at) { state = 'none'; why = 'not invited to the estimator'; }
+  else if (done) { state = 'none'; why = 'estimate finished'; }
+  else if (closed) { state = 'none'; why = 'enquiry closed, won or on hold'; }
+  else if (pct > NUDGE_PCT) { state = 'none'; why = `${pct}% filled in: gets the ordinary estimate reminder instead`; }
+  else if (anchor < (settingGet('sms_on_at_est_nudge') || '9999')) { state = 'none'; why = 'enquiry came in before this reminder was switched on'; }
+  else { state = Date.now() >= ms(dueAt) ? 'due' : 'waiting'; why = opened ? 'opened the estimate' : 'never opened the estimate'; }
+  return { state, why, pct, low: !done && pct <= NUDGE_PCT, opened: !!opened, anchor, dueAt, sentAt: l.est_nudged_at || null, how: l.est_nudge_how || null };
+}
+// What would be (or was) sent: the email from the estnudge template, the text from the text editor.
+function nudgeMessage(l, by) {
+  const T = require('./leadTemplates'), sms = require('./sms');
+  const live = !!(l.est_code && l.est_code_expires && ms(l.est_code_expires) > Date.now());
+  const link = String(settingGet('est_url') || 'https://estatelandscapers.com.au/residential/quote/').split('?')[0];
+  const codeline = live ? ` Your code is ${l.est_code}.` : '';
+  const msg = T.buildMessage({ lead: l, stage: 'estnudge', sender: by || settingGet('sms_sign_name') || 'Smit', estLink: link, extra: { codeline: live ? `\nYour code is ${l.est_code}.` : '' } });
+  const text = sms.shape(sms.firstName(l.name), sms.fill(sms.textOf('est_nudge'), { first: sms.firstName(l.name), link, codeline, phone: sms.companyPhone() }), sms.closeOf('est_nudge'));
+  return { subject: msg.subject, body: msg.body, signoff: msg.signoff, sms: text };
+}
+async function sendNudge(leadId, by) {
+  const l = db.prepare('SELECT * FROM leads WHERE id=?').get(leadId);
+  if (!l) return { ok: false, error: 'lead not found' };
+  const m = nudgeMessage(l, by), T = require('./leadTemplates'), out = [];
+  // Marked first, so a slow send can never be picked up and sent twice.
+  db.prepare("UPDATE leads SET est_nudged_at=datetime('now') WHERE id=?").run(l.id);
+  if (canInvite(l)) {
+    const { shell, esc, signatureHtml } = require('./quoteEmail');
+    const html = shell(T.forEmail(m.body, m.signoff).split(/\n{2,}/).map(p => `<p style="margin:0 0 14px;">${esc(p).replace(/\n/g, '<br>')}</p>`).join('') + signatureHtml());
+    const mid = newId(); let outcome = 'sent', err = null;
+    try { const r = await sendMail({ to: l.email, subject: m.subject, html, track: mid }); if (r && r.skipped) { outcome = 'failed'; err = r.reason; } } catch (e) { outcome = 'failed'; err = e.message; }
+    db.prepare('INSERT INTO lead_messages (id,lead_id,channel,stage,subject,body,sent_by,outcome,note) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(mid, l.id, 'email', 'estnudge', m.subject, m.body, by || 'auto', outcome, 'Estimate reminder (25% or less filled in)' + (err ? ' · NOT SENT: ' + err : ''));
+    out.push({ channel: 'email', ok: outcome === 'sent', error: err });
+  }
+  if (l.phone) {
+    try {
+      const r = await require('./sms').send({ type: 'est_nudge', ref: 'est_nudge:' + l.id, lead: l, body: m.sms, ...(by ? { by } : {}) });
+      if (r.status !== 'off' && r.status !== 'unconfigured' && r.status !== 'duplicate') out.push({ channel: 'text', ok: !!r.ok, error: r.error || null });
+    } catch (e) { out.push({ channel: 'text', ok: false, error: e.message }); }
+  }
+  const how = out.filter(o => o.ok).map(o => o.channel).join(' and ');
+  db.prepare('UPDATE leads SET est_nudge_how=? WHERE id=?').run(how ? 'by ' + how : 'nothing could be sent', l.id);
+  console.log(`[estimator] 48-hour nudge for ${l.name}: ${how || 'nothing sent'}${out.filter(o => !o.ok).map(o => ` (${o.channel} failed: ${o.error})`).join('')}`);
+  return { ok: out.some(o => o.ok), sent: out };
+}
+let nudgeAt = 0;
+async function runNudges() {
+  if (!enabled() || !nudgeOn() || Date.now() - nudgeAt < 10 * 60e3) return;
+  nudgeAt = Date.now();
+  const hour = parseInt(new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Sydney', hour: '2-digit', hour12: false }).format(new Date()), 10) % 24;
+  if (hour < 9 || hour >= 18) return;
+  const rows = db.prepare(`SELECT * FROM leads WHERE est_invited_at IS NOT NULL AND est_nudged_at IS NULL AND est_invited_at >= datetime('now','-21 days')
+    AND COALESCE(est_status,'') IN ('invited','started') AND status NOT IN ('Won','Lost') AND COALESCE(parked,0)=0 LIMIT 200`).all();
+  let n = 0;
+  for (const l of rows) { if (n >= 15) break; if (nudgeState(l).state === 'due') { await sendNudge(l.id); n++; } }
+}
 function startScheduler() {
-  setInterval(() => { runScheduler().catch(e => console.error('[estimator] scheduler:', e.message)); }, 30e3).unref();
+  setInterval(() => { runScheduler().catch(e => console.error('[estimator] scheduler:', e.message)); runNudges().catch(e => console.error('[estimator] nudges:', e.message)); }, 30e3).unref();
   setTimeout(() => { runScheduler().catch(() => {}); }, 5e3).unref();
 }
 
@@ -758,7 +834,7 @@ function summary(l) {
     email: introEmailStatus(l),
     invited: !!l.est_invited_at, invitedAt: l.est_invited_at || null, canInvite: canInvite(l),
     code: l.est_code || null, expires: l.est_code_expires || null, live, status: l.est_status || null,
-    signal: sig.signal, why: sig.why,
+    signal: sig.signal, why: sig.why, nudge: nudgeState(l),
     sessions: sessions.map(s => ({ startedAt: s.started_at, activeLabel: fmt(s.active_seconds), device: s.device, city: s.city, summary: describe(s) })),
     opens: sessions.length, activeLabel: fmt(sessions.reduce((t, s) => t + s.active_seconds, 0)),
     lastSession: sessions.length ? sessions[0].started_at : null,
@@ -798,6 +874,6 @@ function funnel(days = 30) {
   return { days, invited: leads.length, opened, used, ballpark, booked, notFit, pending: pendingN, cancelled };
 }
 
-module.exports = { reactionLabel, NOT_FIT_REACTIONS, funnel, schedule, pending, cancelPending, runScheduler, startScheduler, recordOpen, opensFor, introEmailStatus, isFit, isSmall, tierOf, applyReaction, sampleStatus, toolBase, NOT_FIT_TEXT, NOT_FIT_HELP, enabled, autoInvite, nextFridaysSydney, seedDefaults, DEFAULTS, onlineSteps, sizesFor, applicable, answeredCount, FALL_SCALE,
+module.exports = { nudgeState, nudgeMessage, sendNudge, runNudges, reactionLabel, NOT_FIT_REACTIONS, funnel, schedule, pending, cancelPending, runScheduler, startScheduler, recordOpen, opensFor, introEmailStatus, isFit, isSmall, tierOf, applyReaction, sampleStatus, toolBase, NOT_FIT_TEXT, NOT_FIT_HELP, enabled, autoInvite, nextFridaysSydney, seedDefaults, DEFAULTS, onlineSteps, sizesFor, applicable, answeredCount, FALL_SCALE,
   invite, canInvite, introEmail, verify, byToken, answersOf, prefillFrom, saveAnswers, complete, clientText, sendBallparkEmail,
   fridaySlots, book, sendBookingEmail, logEvent, sessionsFor, signalFor, summary, quick, estimatorLink, sampleQuoteLink };

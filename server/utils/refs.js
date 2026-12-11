@@ -25,4 +25,19 @@ function nextRef(when) {
   return `ENQ-${year}-${month}${String(n).padStart(2, '0')}`;
 }
 
-module.exports = { sydneyParts, nextRef };
+// Which day's to-do list a brand-new enquiry goes on (v63).
+//   · before 4 pm, Monday to Saturday  → today
+//   · from 4 pm, or any time on Sunday → the next working day (Monday to Saturday)
+// The phone notification still goes straight away; this only decides the day it is listed under.
+const TODO_CUTOFF_HOUR = 16;
+function todoDay(d = new Date()) {
+  const p = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Sydney', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hour12: false, weekday: 'short' })
+    .formatToParts(d).reduce((a, x) => (a[x.type] = x.value, a), {});
+  const day = new Date(Date.UTC(+p.year, +p.month - 1, +p.day));
+  const late = (parseInt(p.hour, 10) % 24) >= TODO_CUTOFF_HOUR;
+  if (late || p.weekday === 'Sun') day.setUTCDate(day.getUTCDate() + 1);
+  if (day.getUTCDay() === 0) day.setUTCDate(day.getUTCDate() + 1);          // never a Sunday
+  return day.toISOString().slice(0, 10);
+}
+
+module.exports = { sydneyParts, nextRef, todoDay, TODO_CUTOFF_HOUR };

@@ -208,7 +208,7 @@ function createFromEmail({ messageId, from, subject, text, html, receivedAt, dir
     id, p.name || '(name not found)', p.phone || '', p.email || '',
     p.suburb || '', p.suburb || '', platform || 'Email enquiry',
     noteParts.join('\n'), 'New', 'call1',
-    new Date().toISOString().slice(0, 10),          // call them today
+    require('./refs').todoDay(),                    // today's list (Sydney), or the next working day's after 4 pm
     jobType,
     JSON.stringify({ scope: p.scope || [], _prefill: {
       name: p.name || null, phone: p.phone || null, email: p.email || null,

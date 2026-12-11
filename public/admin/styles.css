@@ -1254,3 +1254,7 @@ th{border-bottom-width:1px;}
 .relbox > b{color:var(--red);font-size:13.5px;display:block;margin-bottom:2px;}
 .budtab{width:100%;border-collapse:collapse;font-size:12.5px;}.budtab th,.budtab td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;}.budtab th{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--grey);}
 .budtab .right{text-align:right;}
+
+/* v63 */
+.nudgepre{white-space:pre-wrap;font:inherit;font-size:12.5px;line-height:1.5;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0;max-height:240px;overflow:auto;}
+.sms-manual{font-size:12.5px;line-height:1.45;}

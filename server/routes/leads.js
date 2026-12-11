@@ -132,6 +132,22 @@ router.get('/:id/estimate', (req, res) => {
   if (!l) return res.status(404).json({ error: 'not found' });
   res.json(require('../utils/estimator').summary(l));
 });
+// v63: the 48-hour reminder for an estimate that is 25% or less filled in. What it is waiting
+// for, what it says, and a button to send it now.
+router.get('/:id/estimate/nudge', (req, res) => {
+  const l = db.prepare('SELECT * FROM leads WHERE id=?').get(req.params.id);
+  if (!l) return res.status(404).json({ error: 'not found' });
+  const E = require('../utils/estimator');
+  res.json({ ...E.nudgeState(l), message: E.nudgeMessage(l, req.user ? (req.user.name || req.user.username) : ''), canEmail: E.canInvite(l), canText: !!require('../utils/sms').mobile(l.phone) });
+});
+router.post('/:id/estimate/nudge', async (req, res) => {
+  const l = db.prepare('SELECT * FROM leads WHERE id=?').get(req.params.id);
+  if (!l) return res.status(404).json({ error: 'not found' });
+  if (l.est_nudged_at) return res.status(409).json({ error: 'This reminder has already been sent to this client. It only goes once.' });
+  const r = await require('../utils/estimator').sendNudge(l.id, req.user ? (req.user.name || req.user.username) : '');
+  if (!r.ok) return res.status(502).json({ error: 'Nothing could be sent: ' + ((r.sent || []).map(x => `${x.channel}: ${x.error}`).join('; ') || 'no email or mobile on the lead') });
+  res.json(r);
+});
 router.post('/:id/estimate/cancel', (req, res) => {
   const l = db.prepare('SELECT * FROM leads WHERE id=?').get(req.params.id);
   if (!l) return res.status(404).json({ error: 'not found' });
@@ -1126,7 +1142,15 @@ router.get('/:id/closeout', (req, res) => {
     ballpark = { lo: bp.incLo, hi: bp.incHi };
     if (bp.incHi < small) suggested = 'small'; else if (bp.incLo > large) suggested = 'large';
   }
-  res.json({ reasons: CLOSE_REASONS, suggested, ballpark, thresholds: { small, large }, templates: closeTemplates(l, me), canEmail: !!l.email, email: l.email || '' });
+  // v63: a text can go with (or instead of) the email. One wording per reason, from Editor → Settings → Text messages.
+  const SMS = require('../utils/sms');
+  const suburb = String(l.suburb || l.address || '').split(',')[0].trim();
+  const texts = {};
+  CLOSE_REASONS.forEach(r => { const k = 'close_' + r.id; texts[r.id] = SMS.shape(SMS.firstName(l.name), SMS.fill(SMS.textOf(k), { first: SMS.firstName(l.name), project: suburb && !/\d/.test(suburb) ? `your ${suburb} project` : 'your landscaping project', ref: l.enquiry_ref || '', phone: SMS.companyPhone() }), SMS.closeOf(k)); });
+  const mobileOk = !!SMS.mobile(l.phone), smsMode = SMS.mode();
+  res.json({ reasons: CLOSE_REASONS, suggested, ballpark, thresholds: { small, large }, templates: closeTemplates(l, me), canEmail: !!l.email, email: l.email || '',
+    texts, canSms: mobileOk && SMS.configured() && smsMode !== 'off', phone: l.phone || '',
+    smsWhy: !mobileOk ? 'no mobile number on this lead' : !SMS.configured() ? 'text messages are not connected' : smsMode === 'off' ? 'text messages are switched off in Editor → Settings' : smsMode === 'trial' ? 'trial mode: only sent to numbers on the trial list' : '' });
 });
 router.post('/:id/close', async (req, res) => {
   const l = db.prepare('SELECT * FROM leads WHERE id=?').get(req.params.id);
@@ -1155,12 +1179,20 @@ router.post('/:id/close', async (req, res) => {
     db.prepare(`INSERT INTO lead_messages (id,lead_id,channel,stage,subject,body,sent_by,outcome,note) VALUES (?,?,?,?,?,?,?,?,?)`)
       .run(msgId, l.id, 'email', r.stage, b.subject || null, b.body || null, who, 'sent', 'Close-out email: ' + r.label);
   }
+  // v63: the close-out text. Sent before the lead is marked closed so it is logged against the step it was at.
+  let texted = null, textError = null;
+  if (b.sendSms) {
+    try {
+      const t = await require('../utils/sms').send({ type: 'close_' + r.id, lead: l, body: String(b.sms || '').slice(0, 800), by: who || 'office' });
+      if (t.ok) texted = l.phone; else textError = t.error || (t.status === 'held' ? 'held (trial mode or daily limit)' : 'not sent');
+    } catch (e) { textError = e.message; }
+  }
   db.prepare("UPDATE leads SET stage=?, status='Lost', next_followup=NULL, declined_reason=?, stage_override=NULL, override_snapshot=NULL, parked=0, updated_at=datetime('now') WHERE id=?").run(r.stage, reason, l.id);
   if (l.quote_id) { try { db.prepare("UPDATE quotes SET lost_at=COALESCE(lost_at, datetime('now')), lost_reason=COALESCE(lost_reason, ?), link_off=1, updated_at=datetime('now') WHERE id=? AND status<>'accepted'").run(reason, l.quote_id); } catch (e) {} }
   try { require('../utils/estimator').cancelPending(l.id, 'lead closed'); } catch (e) {}
   db.prepare('INSERT INTO lead_messages (id,lead_id,channel,stage,sent_by,outcome,note) VALUES (?,?,?,?,?,?,?)')
-    .run(newId(), l.id, 'note', r.stage, who, 'logged', 'Closed: ' + reason + (emailed ? ' · close-out email sent' : ''));
-  res.json({ ok: true, stage: r.stage, reason, emailed });
+    .run(newId(), l.id, 'note', r.stage, who, 'logged', 'Closed: ' + reason + (emailed ? ' · close-out email sent' : '') + (texted ? ' · close-out text sent' : '') + (textError ? ' · text NOT sent: ' + textError : ''));
+  res.json({ ok: true, stage: r.stage, reason, emailed, texted, textError });
 });
 
 // Reopen a closed enquiry. It goes back to the step it had reached before it was closed,

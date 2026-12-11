@@ -39,6 +39,8 @@ const TYPES = [
     def: 'You can get a ballpark for your project online in about 8 minutes: {{link}}\nYour code is {{code}}.' },
   { key: 'est_reminder', label: 'Estimate reminder', when: 'If the online estimate is still not finished after the number of days below.', vars: ['first', 'link', 'code', 'phone'], days: 2,
     def: 'Your online estimate is still waiting. It takes about 8 minutes: {{link}}\nYour code is {{code}}. If you are stuck on a question, call me and I will help.' },
+  { key: 'est_nudge', label: 'Estimate reminder: barely started', when: 'With an email, 48 hours after the client opened the online estimate (or after the enquiry, if they never opened it), when 25% or less is filled in. These clients do not get the reminder above.', vars: ['first', 'link', 'codeline', 'phone'], days: 2, own: true,
+    def: 'Your online estimate is still waiting. It takes about 8 minutes and gives you a price range straight away: {{link}}{{codeline}} Call me if you would rather talk it through.' },
   { key: 'visit', label: 'Site visit arrival window', when: 'The afternoon before a site visit, when you lock in the route and press Send.', vars: ['first', 'day', 'from', 'to', 'phone'], close: 'See you then',
     def: 'Your site visit is {{day}}. We will be with you between {{from}} and {{to}}. Please keep the side access clear. Call me today if that does not work.' },
   { key: 'quote', label: 'Quote sent', when: 'When you press Send to client on a quote.', vars: ['first', 'quote', 'link', 'phone'],
@@ -47,12 +49,27 @@ const TYPES = [
     def: 'Checking in on quote {{quote}}. Any questions, or changes you would like? Call me or reply to our email. {{link}}' },
   { key: 'signed', label: 'Contract signed', when: 'When the client signs and the contract is emailed.', vars: ['first', 'quote', 'phone'], close: 'Many thanks',
     def: 'Thank you. Your signed contract for quote {{quote}} has been emailed to you. We will call to confirm scheduling.' },
+  // ---- closing an enquiry: one per reason. Never automatic - offered, ticked, on the close screen.
+  { key: 'close_small', manual: true, label: 'Closing: too small for us', when: 'Offered on the close screen when you close an enquiry as too small.', vars: ['first', 'project', 'ref', 'phone'],
+    def: 'Thank you for your enquiry about {{project}}. Having looked at it, the job is smaller than the work we take on, so we are not the right fit this time. All the best with it.' },
+  { key: 'close_large', manual: true, label: 'Closing: too large for us right now', when: 'Offered on the close screen when you close an enquiry as too large.', vars: ['first', 'project', 'ref', 'phone'],
+    def: 'Thank you for your enquiry about {{project}}. It is larger than we can take on at the moment, and we would rather say so now than keep you waiting. All the best with it.' },
+  { key: 'close_fit', manual: true, label: 'Closing: not the right fit', when: 'Offered on the close screen when you close an enquiry as not the right fit.', vars: ['first', 'project', 'ref', 'phone'],
+    def: 'Thank you for your enquiry about {{project}}. Having looked through it, we do not think we are the right fit for this one, and wanted to let you know promptly. All the best with it.' },
+  { key: 'close_declined', manual: true, label: 'Closing: client not proceeding', when: 'Offered on the close screen when the client has told you they are not going ahead.', vars: ['first', 'project', 'ref', 'phone'],
+    def: 'Thank you for letting us know about {{project}}. No problem at all. We have closed the enquiry, and if plans change, call me and we will pick it straight up.' },
+  { key: 'close_nocontact', manual: true, label: 'Closing: could not reach the client', when: 'Offered on the close screen when you close an enquiry after no contact.', vars: ['first', 'project', 'ref', 'phone'], close: 'Best wishes',
+    def: 'We have tried to reach you a few times about {{project}} without luck, so we have closed the enquiry for now. If it is still on your mind, call me any time.' },
+  { key: 'close_other', manual: true, label: 'Closing: other reason', when: 'Offered on the close screen for any other reason.', vars: ['first', 'project', 'ref', 'phone'],
+    def: 'Thank you for your enquiry about {{project}}. We have closed it at our end for now. If anything changes, call me and we will pick it up again.' },
 ];
 // The wording before v47, which began "Estate Landscapers:" and carried the phone number
 // inside the text. A saved copy of one of these is the old default, not an edit, so the
 // new default replaces it.
 const OLD_DEFS = {"enquiry": "Estate Landscapers: thanks {{first}}, we have your enquiry (ref {{ref}}) and will be in touch shortly. Questions? Call {{phone}}.", "invite": "Estate Landscapers: Hi {{first}}, get a ballpark for your project online in about 8 minutes: {{link}} Your code is {{code}}. Questions? Call {{phone}}.", "est_reminder": "Estate Landscapers: Hi {{first}}, your online estimate is still waiting. It takes about 8 minutes: {{link}} Code {{code}}. Stuck on a question? Call {{phone}} and we will help.", "visit": "Estate Landscapers: Hi {{first}}, a reminder that your site visit is tomorrow, {{when}}. Need to change it? Call {{phone}}.", "quote": "Estate Landscapers: Hi {{first}}, your quote {{quote}} is ready to view: {{link}} Questions? Call {{phone}}.", "quote_followup": "Estate Landscapers: Hi {{first}}, checking in on quote {{quote}}. Any questions, or changes you would like? Call {{phone}} or reply to our email. {{link}}", "signed": "Estate Landscapers: thank you {{first}}. Your signed contract for quote {{quote}} has been emailed to you. We will call to confirm scheduling."};
 const typeOf = k => TYPES.find(t => t.key === k);
+// The barely-started estimate reminder was asked for switched on. It counts from the day it went in.
+try { if (settingGet('sms_on_est_nudge') == null || settingGet('sms_on_est_nudge') === '') { settingSet('sms_on_est_nudge', '1'); settingSet('sms_on_at_est_nudge', new Date().toISOString().slice(0, 19).replace('T', ' ')); } } catch (e) {}
 const isOn = k => settingGet('sms_on_' + k) === '1';
 // Later defaults that have since been replaced too (the visit reminder quoted a time).
 const OLD_DEFS_2 = { visit: 'A reminder that your site visit is tomorrow, {{when}}. Call me if you need to change it.' };
@@ -146,7 +163,7 @@ function overCap() {
   return true;
 }
 async function send({ type, ref, lead, quoteId, to, body, by = 'auto', history = true }) {
-  const auto = !!typeOf(type);
+  const auto = !!typeOf(type) && !typeOf(type).manual;       // a 'manual' type is sent by a person from a screen
   const log = (status, extra = {}) => {
     const id = extra.id || newId();
     db.prepare('INSERT INTO sms_log (id,lead_id,quote_id,type,ref,to_number,body,status,provider_id,parts,cost,error,sent_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
@@ -174,7 +191,7 @@ async function send({ type, ref, lead, quoteId, to, body, by = 'auto', history =
     if (lead && history) {
       db.prepare('INSERT INTO lead_messages (id,lead_id,channel,stage,subject,body,sent_by,outcome,note) VALUES (?,?,?,?,?,?,?,?,?)')
         .run(newId(), lead.id, 'sms', lead.stage || null, null, body, by, r.ok ? 'sent' : 'failed',
-          `${auto ? 'Automatic text: ' + typeOf(type).label : 'Text message'}${r.ok ? '' : ' · NOT SENT: ' + r.error}`);
+          `${auto ? 'Automatic text: ' + typeOf(type).label : typeOf(type) ? 'Text: ' + typeOf(type).label : 'Text message'}${r.ok ? '' : ' · NOT SENT: ' + r.error}`);
     }
     if (!r.ok) console.log(`[sms] ${type} to ${num} failed: ${r.error}`);
     return out;
@@ -223,7 +240,9 @@ async function runReminders() {
     const rows = db.prepare(`SELECT * FROM leads WHERE est_invited_at IS NOT NULL AND est_invited_at <= ? AND est_invited_at >= ? AND est_invited_at >= ?
         AND COALESCE(est_status,'') IN ('invited','started') AND status NOT IN ('Won','Lost') AND COALESCE(parked,0)=0
         AND est_code IS NOT NULL AND COALESCE(est_code_expires,'') > ? LIMIT 20`).all(sqlAgo(d), sqlAgo(d + 7), sinceOn('est_reminder'), now);
-    for (const l of rows) await send({ type: 'est_reminder', ref: 'est_reminder:' + l.id, lead: l,
+    // 25% or less filled in: that client gets the "barely started" email and text instead, never both.
+    const E = require('./estimator');
+    for (const l of rows.filter(l => !(isOn('est_nudge') && (l.est_nudged_at || E.nudgeState(l).low)))) await send({ type: 'est_reminder', ref: 'est_reminder:' + l.id, lead: l,
       body: shape(firstName(l.name), fill(textOf('est_reminder'), { first: firstName(l.name), link: estLink(), code: l.est_code, phone: companyPhone() })) });
   }
 
@@ -251,14 +270,14 @@ function start() {
 function state() {
   return {
     configured: configured(), sender: sender() || null, mode: mode(), signName: signName(), dailyCap: dailyCap(), trialNumbers: String(settingGet('sms_trial_numbers') || ''),
-    types: TYPES.map(t => ({ key: t.key, label: t.label, when: t.when, vars: t.vars, on: isOn(t.key), text: textOf(t.key), def: t.def,
+    types: TYPES.map(t => ({ key: t.key, label: t.label, when: t.when, vars: t.vars, manual: !!t.manual, on: isOn(t.key), text: textOf(t.key), def: t.def,
       days: t.days ? daysOf(t.key) : null, measure: measure(shape(SAMPLE.first, fill(textOf(t.key), SAMPLE), t.close)), close: t.close || 'Kind regards', preview: shape(SAMPLE.first, fill(textOf(t.key), SAMPLE), t.close) })),
     recent: db.prepare(`SELECT s.type, s.to_number, s.body, s.status, s.error, s.sent_by, s.created_at, s.parts, l.name AS lead FROM sms_log s LEFT JOIN leads l ON l.id=s.lead_id ORDER BY s.created_at DESC, s.rowid DESC LIMIT 25`).all(),
     counts: db.prepare("SELECT status, COUNT(*) n FROM sms_log WHERE created_at >= datetime('now','-30 days') GROUP BY status").all(),
   };
 }
 // What the wording is measured against on the Settings page: typical lengths, not a real client.
-const SAMPLE = { first: 'Jonathan', ref: 'ENQ-2026-1101', phone: '0414 147 008', code: '4821', quote: '1437.1', when: 'Friday 20 November, between 10:00am and 11:00am', day: 'tomorrow, Friday 20 November', from: '10:00am', to: '11:00am',
+const SAMPLE = { project: 'your Castle Hill project', codeline: ' Your code is 4821.', first: 'Jonathan', ref: 'ENQ-2026-1101', phone: '0414 147 008', code: '4821', quote: '1437.1', when: 'Friday 20 November, between 10:00am and 11:00am', day: 'tomorrow, Friday 20 November', from: '10:00am', to: '11:00am',
   link: 'https://quotes.estatelandscapers.com.au/q/abcdefghijklmnop' };
 
 function save(b) {
