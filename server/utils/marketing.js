@@ -412,7 +412,8 @@ function summary(days = 30) {
       perLeadGoogle: Math.max(channels.google.n || 0, Math.round(google.l)) ? Math.round(google.s / Math.max(channels.google.n || 0, Math.round(google.l))) : null,
       perQuote: adQuoted ? Math.round(adSpend / adQuoted) : null, perWon: adWon ? Math.round(adSpend / adWon) : null, roas: adSpend > 0 ? Math.round(wonValue / adSpend * 10) / 10 : null },
     // hipages on its own: what it cost and what came of it.
-    hipages: { spend: Math.round(hip.total), credits: hip.credits, creditSpend: Math.round(hip.creditSpend), fee: Math.round(hip.fee), rate: hip.rate, feeMonthly: hip.feeMonthly,
+    hipages: { spend: Math.round(hip.total), credits: hip.credits, creditSpend: Math.round(hip.creditSpend), unused: Math.round(hip.unused), fee: Math.round(hip.fee), rate: hip.rate, feeMonthly: hip.feeMonthly,
+      included: hip.included, creditsInPeriod: hip.creditsInPeriod, over: hip.over,
       accepted: hip.accepted, estimated: hip.estimated, leads: H.n || 0, quoted: H.q || 0, won: H.w || 0, wonValue: Math.round(hipWonValue),
       perLead: div(hip.total, hipLeads), perLeadCredits: div(hip.creditSpend, hip.accepted), perQuote: div(hip.total, H.q || 0), perWon: div(hip.total, H.w || 0),
       roas: hip.total > 0 ? Math.round(hipWonValue / hip.total * 10) / 10 : null, lastUpdate: HIP.lastUpdate() },
@@ -460,13 +461,15 @@ function figure(key, days = 30) {
     const HIP = require('./hipCost'), sp = HIP.spend(since);
     const out = HIP.rows(since).map(r => ({ quoteNumber: 'hipages', client: [r.suburb, r.postcode].filter(Boolean).join(' ') || 'Job ' + r.job_id, package: [r.category, r.day].filter(Boolean).join(' · '),
       note: `${Math.round(r.credits)} credits${r.estimated ? ' (estimated: price not captured)' : ''} · accepted ${r.accepted_by === 'bot' ? 'by the bot' : 'by hand'}`, value: Math.round(r.credits * sp.rate) }));
-    if (sp.fee > 0) out.unshift({ quoteNumber: 'hipages', client: 'Membership', package: `${money(sp.feeMonthly)} a month ex GST`, note: `share for these ${days} days`, value: Math.round(sp.fee) });
+    // The rows add up to the membership: used credits per lead, then whatever was paid for and not used.
+    if (sp.unused > 0) out.push({ quoteNumber: 'hipages', client: 'Unused credits', package: `${money(sp.feeMonthly)} a month ex GST buys ${sp.included} credits`, note: `about ${Math.max(0, sp.creditsInPeriod - sp.credits)} of the ${sp.creditsInPeriod} credits for these ${days} days not used`, value: Math.round(sp.unused) });
+    else if (sp.used > sp.fee) out.push({ quoteNumber: 'hipages', client: 'Over the allowance', package: 'not charged unless top-up credits were bought', note: 'more credits used than these days include', value: -Math.round(sp.used - sp.fee) });
     return out;
   };
   const status = l => l.status === 'Won' ? 'won' : l.quote_id ? 'quoted' : l.status === 'Lost' ? 'lost' : 'open';
   const M = {
-    spend: () => ({ title: `Spend, ${days} days`, rows: [...campRows(c => c.spend > 0), ...hipRows()], note: 'Google and Meta by campaign as the platforms report it; hipages by accepted lead, plus its membership. All ex GST.' }),
-    hip: () => ({ title: `hipages cost, ${days} days`, rows: hipRows(), note: 'Credits charged for each accepted lead × the value of a credit, plus the membership for these days. Ex GST.' }),
+    spend: () => ({ title: `Spend, ${days} days`, rows: [...campRows(c => c.spend > 0), ...hipRows()], note: 'Google and Meta by campaign as the platforms report it; hipages is its membership, shown as each accepted lead\'s share plus unused credits. All ex GST.' }),
+    hip: () => ({ title: `hipages cost, ${days} days`, rows: hipRows(), note: 'The membership for these days, split into each accepted lead\'s credits (at membership ÷ credits included) and the credits left unused. Ex GST.' }),
     ads: () => ({ title: 'Live ads', rows: campRows(c => c.status === 'ACTIVE'), note: 'Active campaigns and how many ads each is running.' }),
     leads: () => ({ title: `Paid leads, ${days} days`, rows: paidLeads().map(l => leadRow(l, `${l.channel} · ${String(l.created_at).slice(0, 10)} · ${status(l)}${l.campaign_ref ? ' · ' + l.campaign_ref : ''}`)), note: 'Enquiries in this tool that came from Google, Meta or hipages.' }),
     cpl: () => ({ title: 'Cost per lead', rows: [...campRows(c => c.spend > 0), ...hipRows()], note: 'Spend ÷ leads. Campaigns for Google and Meta; each accepted lead for hipages.' }),

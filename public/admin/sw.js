@@ -7,7 +7,7 @@
 //
 // /api/ is never cached at all. A cached quote total or lead list is worse than an error.
 
-const VERSION = 'estate-v63';
+const VERSION = 'estate-v64';
 const SHELL = ['/admin/', '/admin/index.html', '/admin/app.js', '/admin/inventory.js', '/admin/os.js', '/admin/sms.js', '/admin/passkey.js', '/admin/security.js', '/admin/styles.css',
   '/admin/login.html', '/admin/manifest.json', '/admin/icons/icon-192.png'];
 

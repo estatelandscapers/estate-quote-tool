@@ -506,7 +506,8 @@ async function marketingTab(v) {
           + `<tr style="font-weight:800;"><td>All paid</td><td class="right">${money(m.spend.total)}</td><td class="right">${m.all.leads}</td><td class="right">${m.all.perLead != null ? money(m.all.perLead) : '—'}</td><td class="right">${m.all.quoted}</td><td class="right">${m.all.perQuote != null ? money(m.all.perQuote) : '—'}</td><td class="right">${m.all.won}</td><td class="right">${m.all.perWon != null ? money(m.all.perWon) : '—'}</td><td class="right">${money(m.all.wonValue)}</td><td class="right">${m.all.roas != null ? m.all.roas + '×' : '—'}</td></tr>`; })()}
     </tbody></table></div>
     <div class="stat tap" data-mfig="hip" role="button" tabindex="0" style="margin-top:10px;"><div class="k">${plat('hipages')} cost, ${days} d</div>
-      <div class="n" style="font-size:12px;line-height:1.6;"><b>${money(m.hipages.spend)}</b> = ${m.hipages.credits} credits on ${m.hipages.accepted} accepted lead${m.hipages.accepted === 1 ? '' : 's'} (${money(m.hipages.creditSpend)} at ${money(m.hipages.rate)} a credit${m.hipages.perLeadCredits != null ? ', average ' + money(m.hipages.perLeadCredits) : ''}) + ${money(m.hipages.fee)} membership (${money(m.hipages.feeMonthly)} a month). Ex GST.
+      <div class="n" style="font-size:12px;line-height:1.6;"><b>${money(m.hipages.spend)}</b> membership for these ${days} days (${'$' + (+m.hipages.feeMonthly).toFixed(2)} a month ex GST, ${'$' + (m.hipages.feeMonthly * 1.1).toFixed(2)} inc GST, with ${m.hipages.included} credits a month). ${m.hipages.credits} of about ${m.hipages.creditsInPeriod} credits used on ${m.hipages.accepted} accepted lead${m.hipages.accepted === 1 ? '' : 's'}${m.hipages.perLeadCredits != null ? `, average ${money(m.hipages.perLeadCredits)} a lead at ${'$' + (+m.hipages.rate).toFixed(2)} a credit` : ''}${m.hipages.unused ? `; ${money(m.hipages.unused)} of credits not used` : ''}.
+        ${(m.hipages.over || []).length ? `<br><b style="color:var(--warn-ink);">${m.hipages.over.map(o => `${o.month}: ${o.credits} credits used, ${o.over} over the ${m.hipages.included} included`).join('; ')}.</b> Not costed: if you bought top-up credits, tell me and they will be added.` : ''}
         ${m.hipages.estimated ? `<br>${m.hipages.estimated} lead${m.hipages.estimated === 1 ? ' has' : 's have'} an estimated price because hipages did not show it.` : ''}
         ${m.hipages.accepted !== m.hipages.leads ? `<br>${m.hipages.accepted} accepted on hipages, ${m.hipages.leads} hipages enquir${m.hipages.leads === 1 ? 'y' : 'ies'} in this tool for the same days.` : ''}
         <br><span class="muted">${m.hipages.lastUpdate ? 'Last report from the hipages bot ' + esc(sydTime(m.hipages.lastUpdate)) : 'Waiting for the first report from the hipages bot.'} Tap for the list.</span></div></div>
@@ -4397,8 +4398,8 @@ async function settingsTab(v) {
   <div class="card"><h2>Marketing</h2><div class="sub">Optional settings for the Marketing tab. Connections themselves are made on that tab.</div><div class="rule"></div>
     <div class="grid3">
       <div class="field"><label>Monthly marketing budget, ex GST ($)</label><input id="set_mkt_budget_month" type="number" value="${esc(s.mkt_budget_month || '')}" placeholder="e.g. 5000"></div>
-      <div class="field"><label>hipages: value of one credit, ex GST ($)</label><input id="set_hip_credit_rate" type="number" step="0.01" value="${esc(s.hip_credit_rate || '')}" placeholder="1.00"></div>
-      <div class="field"><label>hipages: monthly membership, ex GST ($)</label><input id="set_hip_monthly_fee" type="number" step="0.01" value="${esc(s.hip_monthly_fee || '')}" placeholder="754.45 (= $829.90 inc GST)"></div>
+      <div class="field"><label>hipages: monthly membership, ex GST ($), the whole hipages cost</label><input id="set_hip_monthly_fee" type="number" step="0.01" value="${esc(s.hip_monthly_fee || '')}" placeholder="749.00 (= $823.90 inc GST)"></div>
+      <div class="field"><label>hipages: credits included each month</label><input id="set_hip_credits_included" type="number" step="1" value="${esc(s.hip_credits_included || '')}" placeholder="980"></div>
       <div class="field"><label>Meta lead ads — verify token</label><input id="set_meta_verify_token" value="${esc(s.meta_verify_token || '')}" placeholder="any word you choose"></div>
       <div class="field"><label>Meta app secret (checks webhook signatures)</label><input id="set_meta_app_secret" type="password" value="${esc(s.meta_app_secret || '')}" placeholder="from the app's Settings → Basic"></div>
     </div>
@@ -4489,7 +4490,7 @@ async function settingsTab(v) {
   $('#saveClose').addEventListener('click', save(['close_small_under', 'close_large_over'], 'Saved'));
   $('#saveTiers').addEventListener('click', save(['tier_bronze', 'tier_silver', 'tier_gold'], 'Tiers saved'));
   $('#saveAge').addEventListener('click', save(['age_flag', 'age_chase', 'age_dead'], 'Ageing saved'));
-  $('#saveMkt').addEventListener('click', save(['mkt_budget_month', 'hip_credit_rate', 'hip_monthly_fee', 'meta_verify_token', 'meta_app_secret'], 'Marketing settings saved'));
+  $('#saveMkt').addEventListener('click', save(['mkt_budget_month', 'hip_credits_included', 'hip_monthly_fee', 'meta_verify_token', 'meta_app_secret'], 'Marketing settings saved'));
   $('#saveFc').addEventListener('click', save(['fy_target', 'fc_stale_days', 'fc_stale_rate'], 'Forecast settings saved'));
   $('#saveSig').addEventListener('click', save(['sig_hot_opens', 'sig_hot_window_h', 'sig_hot_active_min', 'sig_hot_toggles', 'sig_warm_days', 'sig_warm_active_sec', 'sig_warm_opens', 'sig_hot_fade_days', 'sig_warm_fade_days', 'events_rollup_days'], 'Signal rules saved'));
   ['set_crew_day_rate', 'set_crew_people', 'set_hours_per_day'].forEach(id => {
