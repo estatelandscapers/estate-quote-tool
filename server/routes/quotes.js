@@ -23,7 +23,7 @@ function computeQuote(q) {
     const rEff = resolveItem(it, pi, eff);
     const row = {
       id: it.id, scope: it.scope, code: rEff.code, name: rEff.name, unit: rEff.unit,
-      qty: it.qty, behaviour: rEff.behaviour, tierOverride: it.tier_override,
+      qty: it.qty, behaviour: rEff.behaviour, tierOverride: it.tier_override, clientAdjPct: Number(it.client_adj_pct) || 0,
       method: it.method || null, subDays: it.sub_days, wastageOverride: it.wastage_override,
       description: it.desc_override || (pi ? pi.description : '') || it.custom_desc || '', descIsCustom: !!it.desc_override,
       valueOverride: !!it.value_override, valueLump: !!it.value_lump,
@@ -187,6 +187,8 @@ function copyQuote(src, b = {}) {
   db.prepare('SELECT * FROM quote_items WHERE quote_id=? ORDER BY sort_order, rowid').all(src.id)
     .forEach(it => { const nid = newId(); idMap[it.id] = nid; ins.run(nid, q.id, ...cols.map(c => it[c])); });
   db.prepare('UPDATE quotes SET applied_surcharges=? WHERE id=?').run(remapSurchargeLines(src.applied_surcharges, idMap), q.id);
+  // A client surcharge or discount belongs to that client: a copy for another job starts clean.
+  db.prepare('UPDATE quote_items SET client_adj_pct=NULL WHERE quote_id=?').run(q.id);
   return db.prepare('SELECT * FROM quotes WHERE id=?').get(q.id);
 }
 // What has to be confirmed on a copied quote before it goes out. "auto" items clear
@@ -255,6 +257,7 @@ function fullQuote(q) {
     family: db.prepare("SELECT id, token, quote_number, quote_date, created_at, sent_at, status FROM quotes WHERE parent_number=? AND COALESCE(is_sample,0)=0 ORDER BY created_at, quote_number").all(q.parent_number)
       .map(r => ({ id: r.id, token: r.token, quoteNumber: r.quote_number, date: r.quote_date || String(r.created_at || '').slice(0, 10), sent: !!r.sent_at || ['viewed', 'accepted'].includes(r.status), accepted: r.status === 'accepted' })),
     projectTitle: q.project_title, client: q.client_name, clientEmail: q.client_email, address: q.address,
+    clientAdjPct: Number(q.client_adj_pct) || 0,
     date: q.quote_date, validityDays: q.validity_days, defaultPackage: q.default_package,
     paymentSchedule: q.payment_schedule, siteNotes: q.site_notes, specialClauses: q.special_clauses,
     // A signed quote stays "accepted" while a newer revision is only out for signature —
@@ -492,6 +495,8 @@ router.get('/:id/send-preview', (req, res) => {
     link: `${req.protocol}://${req.get('host')}/q/${q.token}`,
     quoteNumber: q.quote_number, validUntil: until,
     alreadySent: !!q.sent_at, sendCount: q.send_count || 0, sentAt: q.sent_at,
+    // v65: deliverables a client discount has pushed below cost. Shown before sending; admin eyes only.
+    ...(req.user && req.user.role === 'admin' ? (() => { try { const c = costQuote(q); return { belowCost: c.belowCost, quoteBelowCost: c.quoteBelowCost, sell: c.selected.sell, cost: c.selected.cost }; } catch (e) { return {}; } })() : {}),
   });
 });
 router.post('/:id/send', async (req, res) => {
@@ -506,6 +511,13 @@ router.post('/:id/send', async (req, res) => {
   const ccRaw = String(b.cc || '').trim();
   if (ccRaw) { const badCc = validateEmail(ccRaw); if (badCc) return res.status(400).json({ error: 'Copy-to address: ' + badCc, field: 'cc' }); }
   if (q.lost_at) return res.status(400).json({ error: 'This quote is marked as lost. Reopen it before sending.' });
+  // v65: a discount that takes a deliverable below cost must be confirmed by the sender.
+  try {
+    const c = costQuote(q);
+    if ((c.belowCost.length || c.quoteBelowCost) && !b.confirmBelowCost)
+      return res.status(409).json({ error: c.quoteBelowCost ? 'With its discounts this whole quote sells below cost.' : `${c.belowCost.length} deliverable${c.belowCost.length === 1 ? ' is' : 's are'} discounted below cost.`, belowCost: c.belowCost, quoteBelowCost: c.quoteBelowCost, needsConfirm: true });
+    if (c.belowCost.length || c.quoteBelowCost) { try { db.prepare('INSERT INTO audit_log (id,entity_type,entity_id,actor,action,detail) VALUES (?,?,?,?,?,?)').run(newId(), 'quote', q.id, req.user.name || req.user.username || '', 'sent-below-cost', c.belowCost.map(x => `${x.code} sell ${x.sell} cost ${x.cost}`).join('; ').slice(0, 900)); } catch (e) {} }
+  } catch (e) { console.error('[send] below-cost check:', e.message); }
   // A copied quote goes nowhere until every carried-over detail has been confirmed.
   const cr = copyReview(q);
   if (cr && !cr.complete) return res.status(400).json({ error: `This quote was copied from ${cr.source ? cr.source.quoteNumber : 'another quote'} — confirm the review list on the quote page before sending. Still to confirm: ${cr.outstanding.join('; ')}.`, copyReview: cr });
@@ -566,6 +578,25 @@ router.post('/:id/send', async (req, res) => {
 });
 
 // Configure how a percentage surcharge is targeted.
+// v65: client surcharge or discount. Admin only. Body: { quotePct?, items?: { <itemId>: pct } }
+// Positive = surcharge, negative = discount. Answers with what it did to the profit picture,
+// including every deliverable now selling below its cost, so the screen can flag it at once.
+router.put('/:id/client-adjust', (req, res) => {
+  if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Only an admin can set a client surcharge or discount.' });
+  const q = db.prepare('SELECT * FROM quotes WHERE id=?').get(req.params.id);
+  if (!q) return res.status(404).json({ error: 'Not found' });
+  if (q.status === 'accepted') return res.status(409).json({ error: 'This quote is signed. Make a new revision to change its prices.' });
+  const { ADJ_MIN, ADJ_MAX } = require('../utils/pricing');
+  const b = req.body || {};
+  const pct = v => { if (v === '' || v == null) return 0; const n = Number(v); if (!isFinite(n) || n < ADJ_MIN || n > ADJ_MAX) throw new Error(`Enter a percentage between ${ADJ_MIN}% (discount) and +${ADJ_MAX}% (surcharge).`); return Math.round(n * 100) / 100; };
+  try {
+    if (b.quotePct !== undefined) db.prepare('UPDATE quotes SET client_adj_pct=? WHERE id=?').run(pct(b.quotePct) || null, q.id);
+    for (const [itemId, v] of Object.entries(b.items || {})) db.prepare('UPDATE quote_items SET client_adj_pct=? WHERE id=? AND quote_id=?').run(pct(v) || null, itemId, q.id);
+  } catch (e) { return res.status(400).json({ error: e.message }); }
+  db.prepare("UPDATE quotes SET rev_no=COALESCE(rev_no,0)+1, updated_at=datetime('now') WHERE id=?").run(q.id);
+  const c = costQuote(db.prepare('SELECT * FROM quotes WHERE id=?').get(q.id));
+  res.json({ ok: true, clientAdj: c.clientAdj, belowCost: c.belowCost, quoteBelowCost: c.quoteBelowCost });
+});
 router.put('/:id/surcharges/:index', (req, res) => {
   const q = db.prepare('SELECT * FROM quotes WHERE id=?').get(req.params.id);
   if (!q) return res.status(404).json({ error: 'Not found' });
@@ -838,6 +869,7 @@ router.post('/:id/revision', (req, res) => {
     // not the text frozen into a previously signed revision.
     src.site_notes, '', src.siteplan_data, src.siteplan_mime, src.applied_surcharges,
     src.customer_tier, src.crew_size, src.lead_id, src.siteplan_na, src.surcharges_na);
+  db.prepare('UPDATE quotes SET client_adj_pct=? WHERE id=?').run(src.client_adj_pct ?? null, id);   // same client, same deal
   // Copy EVERY column except the row's own identity. The previous version listed 21 columns
   // by hand and silently dropped 28 others — including custom_desc, custom_tiered, the three
   // custom_spec_* fields and all three val_* prices. That is why a revision showed custom
@@ -1119,7 +1151,7 @@ function stripCosting(c) {
   const o = { ...c };
   ['grossMargin', 'grossMarginPct', 'target', 'belowTarget', 'guidePrice', 'ohDailyRate',
    'ohAllocated', 'ohInRecipes', 'ohRecipeDays', 'netMarginPct', 'wastageSurcharge',
-   'wasteUplift', 'takeoff'].forEach(k => delete o[k]);
+   'wasteUplift', 'takeoff', 'clientAdj', 'belowCost', 'quoteBelowCost'].forEach(k => delete o[k]);
   o.selected = { sell: c.selected ? c.selected.sell : 0, hrs: c.selected ? c.selected.hrs : 0 };
   o.tierTotals = {};
   Object.entries(c.tierTotals || {}).forEach(([t, v]) => o.tierTotals[t] = { sell: v.sell, hrs: v.hrs });

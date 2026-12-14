@@ -939,6 +939,9 @@ CREATE INDEX IF NOT EXISTS inv_photos_item ON inv_photos(item_id, uploaded_at);
 
 // v50: the final contract price ex GST of an accepted quote (deliverables + surcharges + Scope 2).
 addColumn('quotes', 'contract_ex', 'REAL');
+// v65: client surcharge or discount, per deliverable and across the whole quote (percent; negative = discount)
+addColumn('quote_items', 'client_adj_pct', 'REAL');
+addColumn('quotes', 'client_adj_pct', 'REAL');
 // v44: stock level for items kept in numbers (blades, fuel, PPE). NULL = not counted.
 addColumn('inv_items', 'qty', 'REAL');
 addColumn('inv_items', 'min_qty', 'REAL');

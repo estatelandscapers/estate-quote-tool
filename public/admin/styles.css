@@ -1258,3 +1258,6 @@ th{border-bottom-width:1px;}
 /* v63 */
 .nudgepre{white-space:pre-wrap;font:inherit;font-size:12.5px;line-height:1.5;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0;max-height:240px;overflow:auto;}
 .sms-manual{font-size:12.5px;line-height:1.45;}
+
+/* v65 */
+.adjbad td{background:var(--bad-soft);}

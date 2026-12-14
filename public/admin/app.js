@@ -1519,6 +1519,8 @@ async function openSendDialog(q) {
     <div class="field"><label>Subject</label><input id="sd_subj" value="${esc(pv.subject)}"></div>
     <div class="field"><label>Message</label><textarea id="sd_msg" rows="8">${esc(pv.message)}</textarea></div>
     <div class="legend">Quote <b>${esc(pv.quoteNumber)}</b> · valid until ${esc(pv.validUntil)} · link ${esc(pv.link)}</div>
+    ${(pv.belowCost || []).length || pv.quoteBelowCost ? `<div class="emailbar failed" id="sd_below"><b>${pv.quoteBelowCost ? 'With its discounts this whole quote sells below cost' : `${pv.belowCost.length} deliverable${pv.belowCost.length === 1 ? ' is' : 's are'} discounted below our cost`}</b><br>${(pv.belowCost || []).map(b => `${esc(b.code)} ${esc(b.name)}: client pays ${money(b.sell)}, costs us ${money(b.cost)}`).join('<br>')}${pv.quoteBelowCost ? `<br>Quote sells for ${money(pv.sell)}, costs ${money(pv.cost)}.` : ''}
+      <label style="display:flex;gap:8px;align-items:center;margin-top:8px;font-weight:700;cursor:pointer;"><input type="checkbox" id="sd_belowOk" style="width:auto;"> I have checked this. Send it below cost.</label></div>` : ''}
     <div id="sd_result"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:12px;">
       <span class="muted" style="margin-right:auto;font-size:11px;">Sends from ${esc(pv.cc || 'the office address')}</span>
@@ -1543,15 +1545,16 @@ async function openSendDialog(q) {
     }
     if (ccVal && !looksLikeEmail(ccVal)) { flag('#sd_cc', true); out.innerHTML = `<div class="emailbar failed"><b>Check the copy-to address</b><br>"${esc(ccVal)}" doesn't look right.</div>`; $('#sd_cc').focus(); return; }
     flag('#sd_to', false); flag('#sd_cc', false);
+    if ($('#sd_belowOk') && !$('#sd_belowOk').checked) { out.innerHTML = `<div class="emailbar failed"><b>Tick the box above to send below cost</b>, or go back and change the discount.</div>`; return; }
     btn.disabled = true; btn.textContent = 'Sending…';
     const r = await api('/quotes/' + q.id + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ to: $('#sd_to').value.trim(), cc: $('#sd_cc').value.trim(), subject: $('#sd_subj').value, message: $('#sd_msg').value, validUntil: pv.validUntil }) });
+      body: JSON.stringify({ to: $('#sd_to').value.trim(), cc: $('#sd_cc').value.trim(), subject: $('#sd_subj').value, message: $('#sd_msg').value, validUntil: pv.validUntil, confirmBelowCost: !!($('#sd_belowOk') && $('#sd_belowOk').checked) }) });
     if (r.alreadySent) {
       out.innerHTML = `<div class="emailbar partial"><b>Already sent just now</b><br>${esc(r.error)}${r.sentTo ? ' — to ' + esc(r.sentTo) : ''}<br><span style="font-size:11px;">${esc(r.hint || '')}</span></div>`;
       btn.disabled = false; btn.textContent = 'Send anyway';
       btn.onclick = async () => {
         const r2 = await api('/quotes/' + q.id + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ to: $('#sd_to').value.trim(), cc: $('#sd_cc').value.trim(), subject: $('#sd_subj').value, message: $('#sd_msg').value, validUntil: pv.validUntil, force: true }) });
+          body: JSON.stringify({ to: $('#sd_to').value.trim(), cc: $('#sd_cc').value.trim(), subject: $('#sd_subj').value, message: $('#sd_msg').value, validUntil: pv.validUntil, force: true, confirmBelowCost: !!($('#sd_belowOk') && $('#sd_belowOk').checked) }) });
         if (r2.error) { out.innerHTML = `<div class="emailbar failed">${esc(r2.error)}</div>`; return; }
         bg.remove(); toast('Quote sent'); state.tab = 'quotes'; shell();
       };
@@ -2822,6 +2825,8 @@ async function quoteEditor(v) {
 
   <div class="card" id="costCard"></div>
 
+  <div class="card" id="adjCard"></div>
+
   <div class="card">
     <h2>Site surcharges <span class="reqbadge">Required</span></h2><div class="rule"></div>
     <div id="surChips">${surcharges.map(s => `<span class="chip ${isApplied(s.id) ? 'on' : ''}" data-sur="${s.id}">${esc(s.name)} ${s.kind === 'percent' ? '+' + s.rate + '%' : '+' + money(s.rate)}</span>`).join('')}
@@ -3342,7 +3347,45 @@ async function quoteEditor(v) {
     v.querySelectorAll('[data-subdays]').forEach(i => i.addEventListener('change', async () => { await api(`/quotes/${q.id}/items/${i.dataset.subdays}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subDays: i.value === '' ? null : parseFloat(i.value) }) }); refreshCosting(); }));
   }
 
+  // v65: client surcharge or discount, per deliverable and across the whole quote. Built into
+  // the prices the client sees. Admin sets it; a discount below cost is flagged as it is typed.
+  var adjCost = null;   // var: renderCostPanel runs before this line is reached
+  function renderAdjCard(c) {
+    const host = $('#adjCard'); if (!host) return;
+    if (c) adjCost = c; c = adjCost || {};
+    const admin = isAdmin(), locked = q.status === 'accepted';
+    const lines = (c.perLine || []).map(l => ({ l, t: (l.tiers || {})[l.selected] || {}, row: [...q.items.scope1, ...q.items.scope2].find(r => r.id === l.id) || {} }));
+    const any = !!q.clientAdjPct || lines.some(x => x.row.clientAdjPct);
+    if (!admin && !any) { host.style.display = 'none'; return; }
+    host.style.display = '';
+    const below = new Set((c.belowCost || []).map(b => b.id));
+    const pctTxt = p => !p ? '' : (p > 0 ? '+' : '') + p + '%';
+    const ca = c.clientAdj || {};
+    host.innerHTML = `<h2>Client surcharge or discount ${any ? '<span class="tag t-up">Applied</span>' : ''}</h2>
+      <div class="sub">A percentage on any deliverable, or across the whole quote, for this client. <b>+50</b> charges 50% more; <b>-10</b> gives 10% off. It is built into the prices: the client sees only the final figures. Site surcharges are then worked out on the adjusted prices.${admin ? '' : ' Only an admin can change these.'}</div><div class="rule"></div>
+      ${admin ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px;"><label for="adj_q" style="font-weight:700;font-size:12.5px;">Whole quote</label><input id="adj_q" type="number" step="0.5" min="-95" max="500" value="${q.clientAdjPct || ''}" placeholder="0" style="width:90px;" ${locked ? 'disabled' : ''}> % <span class="muted" style="font-size:11.5px;">applies on top of each deliverable's own percentage</span></div>` : (q.clientAdjPct ? `<p style="font-size:12.5px;">Whole quote: <b>${pctTxt(q.clientAdjPct)}</b></p>` : '')}
+      <div style="overflow-x:auto;"><table class="budtab"><thead><tr><th>Deliverable</th>${admin ? '<th class="right">Sheet price</th>' : ''}<th class="right">%</th><th class="right">Price to client</th>${admin ? '<th class="right">Our cost</th><th></th>' : ''}</tr></thead><tbody>
+      ${lines.filter(x => admin || x.row.clientAdjPct || q.clientAdjPct).map(x => `<tr class="${below.has(x.l.id) ? 'adjbad' : ''}"><td><b>${esc(x.row.displayCode || x.l.code || '')}</b> ${esc(x.l.name || '')}${x.row.scope === 2 ? ' <span class="muted">(Scope 2)</span>' : ''}</td>
+        ${admin ? `<td class="right">${money(x.t.baseSell)}</td>` : ''}
+        <td class="right">${admin ? `<input type="number" step="0.5" min="-95" max="500" data-adj="${x.l.id}" value="${x.row.clientAdjPct || ''}" placeholder="0" style="width:80px;text-align:right;" ${locked ? 'disabled' : ''}>` : esc(pctTxt(x.row.clientAdjPct))}</td>
+        <td class="right"><b>${money(x.t.sell)}</b></td>
+        ${admin ? `<td class="right">${money(x.t.cost)}</td><td>${below.has(x.l.id) ? `<span class="tag tag-rem">Below cost by ${money(x.t.cost - x.t.sell)}</span>` : (x.t.adj > 0.005 ? `<span class="muted">+${money(x.t.adj)}</span>` : x.t.adj < -0.005 ? `<span class="muted">−${money(-x.t.adj)}</span>` : '')}</td>` : ''}</tr>`).join('')}
+      </tbody></table></div>
+      ${admin && ((c.belowCost || []).length || c.quoteBelowCost) ? `<div class="emailbar failed" style="margin-top:10px;"><b>${c.quoteBelowCost ? 'With these discounts the whole quote sells below cost.' : `${c.belowCost.length} deliverable${c.belowCost.length === 1 ? ' is' : 's are'} discounted below our cost.`}</b><br>${(c.belowCost || []).map(b => `${esc(b.code)} ${esc(b.name)}: client pays ${money(b.sell)}, costs us ${money(b.cost)}, short ${money(b.short)}`).join('<br>')}<br><span style="font-size:11px;">You can still send it; you will be asked to confirm.</span></div>` : ''}
+      ${admin && ca.any ? `<div class="legend" style="margin-top:8px;">Effect on this job: client surcharges <b>+${money(ca.surcharges)}</b>, client discounts <b>−${money(-ca.discounts)}</b>, net <b>${ca.net >= 0 ? '+' : '−'}${money(Math.abs(ca.net))}</b>. Gross margin before them ${money(ca.marginBefore)} (${ca.marginBeforePct}%), after ${money(c.grossMargin)} (${c.grossMarginPct}%).</div>` : ''}
+      ${locked && admin ? '<div class="muted" style="font-size:11.5px;margin-top:6px;">This quote is signed. Make a new revision to change its prices.</div>' : ''}`;
+    if (!admin || locked) return;
+    const put = async body => {
+      const r = await api(`/quotes/${q.id}/client-adjust`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (r.error) { toast(r.error); return; }
+      if ((r.belowCost || []).length || r.quoteBelowCost) toast(r.quoteBelowCost ? 'Warning: the whole quote is now below cost' : `Warning: ${r.belowCost.map(b => b.code).join(', ')} now below cost`);
+      state.scrollY = window.scrollY; reload();
+    };
+    host.querySelectorAll('[data-adj]').forEach(i => i.addEventListener('change', () => put({ items: { [i.dataset.adj]: i.value } })));
+    $('#adj_q').addEventListener('change', e => put({ quotePct: e.target.value }));
+  }
   function renderCostPanel(c) {
+    renderAdjCard(c);
     const s = c.selected || {};
     if (isAdmin()) {
       const ok = !c.belowTarget;
@@ -3361,6 +3404,12 @@ async function quoteEditor(v) {
           <div class="stat time"><div class="k">Total site duration</div><div class="v">${c.days} days</div>
             <div style="font-size:10px;color:#e0d0f5;line-height:1.5;">Our crew ${c.crewDays}d (${c.hours} person-hrs, crew ${c.crew})<br>Subcontractors ${c.subDays}d<br><b>Total ${c.days}d = crew + subbies</b></div></div>
         </div>
+        ${c.clientAdj && c.clientAdj.any ? `<div class="grid4" style="margin-top:10px;">
+          <div class="stat"><div class="k">Sell before client adjustments</div><div class="v">${money(c.clientAdj.sellBefore)}</div><div style="font-size:10px;color:var(--grey);">margin ${money(c.clientAdj.marginBefore)} · ${c.clientAdj.marginBeforePct}%</div></div>
+          <div class="stat goodbox"><div class="k">Client surcharges</div><div class="v">+${money(c.clientAdj.surcharges)}</div></div>
+          <div class="stat ${c.clientAdj.discounts < 0 ? 'warnbox' : ''}"><div class="k">Client discounts</div><div class="v">−${money(-c.clientAdj.discounts)}</div></div>
+          <div class="stat ${(c.belowCost || []).length || c.quoteBelowCost ? 'warnbox' : ''}"><div class="k">Net effect on profit</div><div class="v">${c.clientAdj.net >= 0 ? '+' : '−'}${money(Math.abs(c.clientAdj.net))}</div>${(c.belowCost || []).length ? `<div style="font-size:10px;color:var(--red);font-weight:700;">${c.belowCost.length} item${c.belowCost.length === 1 ? '' : 's'} below cost</div>` : ''}</div>
+        </div>` : ''}
         <div class="legend">GST on the final client total: sell ${money(s.sell)} + GST ${money(s.sell * 0.1)} = <b>${money(s.sell * 1.1)}</b> inc. GST (before surcharges/Scope 2).</div>`;
     } else {
       $('#costCard').innerHTML = `<h2>Costing</h2><div class="rule"></div>

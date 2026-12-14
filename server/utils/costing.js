@@ -168,7 +168,7 @@ function recalcWasteUplift(itemId) {
         // own margin isn't meaningful (zero/negative).
         let m = target;
         try {
-          const r = resolveItem({ ...it, waste_uplift_basic: 0, waste_uplift_standard: 0, waste_uplift_premium: 0 }, pi, t);
+          const r = resolveItem({ ...it, _noAdj: true, waste_uplift_basic: 0, waste_uplift_standard: 0, waste_uplift_premium: 0 }, pi, t);   // the sheet margin, before any client surcharge or discount
           const baseSell = it.qty * r.rate;
           const baseCost = atStandard.cost;
           if (baseSell > 0 && baseCost >= 0 && baseSell > baseCost) m = (baseSell - baseCost) / baseSell;
@@ -230,7 +230,9 @@ function costQuote(q, opts = {}) {
       if (manual != null) c = { ...c, cost: manual * perUnit, matCost: manual * perUnit, plantCost: 0, labCost: 0, subCost: 0, ohCost: 0, delivery: 0, hrs: c.hrs, lines: c.lines };
       else if (!Object.keys(recs).length && pi && pi['entered_cost_' + t.toLowerCase()] != null)
         c = { ...c, cost: pi['entered_cost_' + t.toLowerCase()] * perUnit, matCost: pi['entered_cost_' + t.toLowerCase()] * perUnit };
-      line.tiers[t] = { spec: r.spec, rate: r.rate, sell, cost: c.cost, hrs: c.hrs, subDays: c.subDays };
+      // v65: what the line would sell for with no client surcharge or discount, and the difference.
+      const baseSell = lineTotal({ ...it, _noAdj: true }, resolveItem({ ...it, _noAdj: true }, pi, t), t);
+      line.tiers[t] = { spec: r.spec, rate: r.rate, sell, cost: c.cost, hrs: c.hrs, subDays: c.subDays, baseSell, adj: sell - baseSell };
       tierTot[t].cost += c.cost; tierTot[t].sell += sell; tierTot[t].hrs += c.hrs;
       line.tiers[t].wastageSurcharge = Math.round(c.wastageSurcharge);
       // Labour portion of this line, as a share of its SELL value. Includes subcontract
@@ -241,6 +243,8 @@ function costQuote(q, opts = {}) {
       line.tiers[t].wasteUplift = it['waste_uplift_' + t.toLowerCase()] || 0;
       if (t === selTier) {
         selTot.cost += c.cost; selTot.sell += sell; selTot.hrs += c.hrs;
+        selTot.baseSell = (selTot.baseSell || 0) + baseSell;
+        if (sell > baseSell) selTot.adjUp = (selTot.adjUp || 0) + (sell - baseSell); else selTot.adjDown = (selTot.adjDown || 0) + (sell - baseSell);
         selTot.matCost += c.matCost; selTot.plantCost += c.plantCost; selTot.labCost += c.labCost;
         selTot.subCost += c.subCost; selTot.delivery += c.delivery;
         selTot.ohCost = (selTot.ohCost || 0) + (c.ohCost || 0);
@@ -256,6 +260,7 @@ function costQuote(q, opts = {}) {
       const c = costVariant({ qty: it.qty, wastageOverride: it.wastage_override, subDaysOverride: subDaysOv }, recs[v], selTier);
       line.variantCost[v] = { cost: Math.round(c.cost), hrs: Math.round(c.hrs * 10) / 10, subDays: c.subDays };
     });
+    line.adjPct = Number(it.client_adj_pct) || 0;
     line.tiered = line.tiers.Basic.sell !== line.tiers.Premium.sell || line.tiers.Basic.spec !== line.tiers.Premium.spec;
     if (selTier !== base) changes.push({ code: line.code, name: line.name, from: line.tiers[base].spec,
       to: line.tiers[selTier].spec, delta: line.tiers[selTier].sell - line.tiers[base].sell,
@@ -273,6 +278,16 @@ function costQuote(q, opts = {}) {
   const ohAllocated = ohDailyRate * ohRemainingDays;
   const target = parseFloat(settingGet('tier_' + (q.customer_tier || 'Silver').toLowerCase()) || '25');
   const margin = selTot.sell - selTot.cost;
+  // v65: client surcharges and discounts as their own line in the profit picture, and every
+  // deliverable a discount has pushed below what it costs us.
+  const quotePct = require('./pricing').quoteAdjPct(q.id);
+  const r2 = n => Math.round((n || 0) * 100) / 100;
+  const baseMargin = (selTot.baseSell || 0) - selTot.cost;
+  const clientAdj = { quotePct, surcharges: r2(selTot.adjUp), discounts: r2(selTot.adjDown), net: r2((selTot.adjUp || 0) + (selTot.adjDown || 0)),
+    sellBefore: r2(selTot.baseSell), marginBefore: r2(baseMargin), marginBeforePct: selTot.baseSell > 0 ? Math.round(baseMargin / selTot.baseSell * 1000) / 10 : 0,
+    any: !!quotePct || perLine.some(l => l.adjPct) };
+  const belowCost = perLine.map(l => ({ l, t: l.tiers[l.selected] })).filter(x => x.t.adj < -0.005 && x.t.sell > 0 && x.t.sell < x.t.cost - 0.005)
+    .map(x => ({ id: x.l.id, code: x.l.code, name: x.l.name, sell: r2(x.t.sell), cost: r2(x.t.cost), short: r2(x.t.cost - x.t.sell), before: r2(x.t.baseSell) }));
   const pct = selTot.sell > 0 ? margin / selTot.sell * 100 : 0;
   return { base, crew, perLine, tierTotals: tierTot, selected: selTot,
     crewDays: Math.round(crewDays * 10) / 10, subDays: Math.round(subDays * 10) / 10,
@@ -284,6 +299,7 @@ function costQuote(q, opts = {}) {
     netMarginPct: selTot.sell > 0 ? Math.round((selTot.sell - selTot.cost - ohAllocated) / selTot.sell * 1000) / 10 : 0,
     wastageSurcharge: Math.round(selTot.wastageSurcharge || 0),
     wasteUplift: Math.round(perLine.reduce((a, l) => a + (l.tiers[l.selected].wasteUplift || 0), 0)),
-    changes, mixed: changes.length > 0, takeoff, selectionsLocked: !!q.selections_locked };
+    changes, mixed: changes.length > 0, takeoff, selectionsLocked: !!q.selections_locked,
+    clientAdj, belowCost, quoteBelowCost: clientAdj.net < 0 && selTot.sell > 0 && selTot.sell < selTot.cost };
 }
 module.exports = { costQuote, costVariant, recalcWasteUplift, recipesFor, defaultVariant, materialPrice, crewHourRate, overheadDailyRate, deliveryFor, TIERS, VARIANTS };

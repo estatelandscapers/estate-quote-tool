@@ -1,5 +1,23 @@
 const TIERS = ['Basic','Standard','Premium'];
 
+// ---- Client surcharge or discount (v65). See CLIENT-ADJUSTMENTS.md ------------------------
+// A percentage on a deliverable (quote_items.client_adj_pct) and/or across the whole quote
+// (quotes.client_adj_pct). Positive = surcharge, negative = discount. The two compound:
+//   price = sheet price x (1 + item%) x (1 + quote%)
+// It is built into the line's rate and price, so the client only ever sees the final figure.
+// item._noAdj = work the line out as if there were no adjustment (the "before" figure).
+const ADJ_MIN = -95, ADJ_MAX = 500;
+let _qaStmt = null;
+function quoteAdjPct(quoteId) {
+  if (!quoteId) return 0;
+  try { _qaStmt = _qaStmt || require('../db').db.prepare('SELECT client_adj_pct p FROM quotes WHERE id=?'); const r = _qaStmt.get(quoteId); return (r && Number(r.p)) || 0; } catch (e) { return 0; }
+}
+function adjFactor(item) {
+  if (!item || item._noAdj) return 1;
+  const a = Number(item.client_adj_pct) || 0, qa = quoteAdjPct(item.quote_id);
+  return Math.max(0, (1 + a / 100) * (1 + qa / 100));
+}
+
 // Resolve a quote item at a tier. Prefers the item's LOCKED snapshot (captured when
 // it was added to the quote) so later pricing-sheet edits never move an existing quote.
 // Falls back to the live price item (for legacy items with no snapshot), then custom.
@@ -12,20 +30,20 @@ function resolveItem(item, pi, tier) {
       code: item.custom_code || (pi ? pi.code : 'C?'),
       name: item.custom_name || (pi ? pi.name : 'Item'),
       unit: item.custom_unit || (pi ? pi.unit : 'ea'),
-      spec: lockedSpec || (pi ? pi[`${p}_spec`] : ''), rate: lockedSell,
+      spec: lockedSpec || (pi ? pi[`${p}_spec`] : ''), rate: lockedSell * adjFactor(item),
       behaviour: item.behaviour_override || item.locked_behaviour || (pi ? pi.behaviour : 'none') || 'none',
     };
   }
   if (item.price_item_id && pi) {
     return {
       code: pi.code, name: pi.name, unit: pi.unit,
-      spec: pi[`${p}_spec`] || pi.name, rate: pi[`${p}_sell`] || 0,
+      spec: pi[`${p}_spec`] || pi.name, rate: (pi[`${p}_sell`] || 0) * adjFactor(item),
       behaviour: item.behaviour_override || pi.behaviour || 'none',
     };
   }
   return {
     code: item.custom_code || 'C?', name: item.custom_name || 'Custom item', unit: item.custom_unit || 'ea',
-    spec: item.custom_name || '', rate: item.custom_rate || 0,
+    spec: item.custom_name || '', rate: (item.custom_rate || 0) * adjFactor(item),
     // A custom line has no price-list entry, so its behaviour lives on the line itself.
     // This was falling through to 'none', which is why "Optional" did nothing.
     behaviour: item.behaviour_override || item.custom_behaviour || 'none',
@@ -80,12 +98,13 @@ function lineTotal(item, resolved, tier) {
   //                      quantity to zero correctly gives zero. This was the bug: the
   //                      stored total was returned regardless of quantity.
   if (item.value_override) {
-    const v = item['val_' + T];
-    if (v != null) {
+    const v0 = item['val_' + T];
+    if (v0 != null) {
+      const v = v0 * adjFactor(item);
       let t0 = item.value_lump ? v : (item.qty || 0) * v;
       if (resolved.behaviour === 'rate_only' || resolved.behaviour === 'optional') t0 = 0;
       if (item.shared_enabled) t0 = t0 * ((item.shared_pct || 50) / 100);
-      if (t0 > 0) t0 += (item['waste_uplift_' + T] || 0);
+      if (t0 > 0) t0 += (item['waste_uplift_' + T] || 0) * adjFactor(item);
       return t0;
     }
   }
@@ -95,7 +114,7 @@ function lineTotal(item, resolved, tier) {
   // Site-specific wastage above the recipe standard costs us more, so the price carries
   // it at the target margin — otherwise a difficult block quietly eats the margin.
   // Absorbed into this line's price; the client sees one figure.
-  if (t > 0) t += (item['waste_uplift_' + String(tier || 'Standard').toLowerCase()] || 0);
+  if (t > 0) t += (item['waste_uplift_' + String(tier || 'Standard').toLowerCase()] || 0) * adjFactor(item);
   return t;
 }
 
@@ -149,7 +168,7 @@ function lineDisplay(item, resolved, tier) {
   const b = resolved.behaviour;
   const T = String(tier || 'Standard').toLowerCase();
   const raw = item.value_override && item['val_' + T] != null
-    ? (item.value_lump ? item['val_' + T] : (item.qty || 0) * item['val_' + T])
+    ? (item.value_lump ? item['val_' + T] : (item.qty || 0) * item['val_' + T]) * adjFactor(item)
     : (item.qty || 0) * resolved.rate;
   return {
     behaviour: b,
@@ -167,4 +186,4 @@ function surchargeList(applied) {
     mode: s.mode || 'whole', basis: s.basis || 'full', lines: s.lines || {} }));
 }
 
-module.exports = { syncDraftLocks, TIERS, resolveItem, snapshotFromPriceItem, lineTotal, lineDisplay, surchargeAmount, surchargeBase, surchargeGaps, surchargeList };
+module.exports = { adjFactor, quoteAdjPct, ADJ_MIN, ADJ_MAX, syncDraftLocks, TIERS, resolveItem, snapshotFromPriceItem, lineTotal, lineDisplay, surchargeAmount, surchargeBase, surchargeGaps, surchargeList };

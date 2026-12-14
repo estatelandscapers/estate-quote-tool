@@ -8,3 +8,6 @@
   no accept button, and the server refuses a signature on it.
 - Staff: the quote page lists every version. Tap a number to open it in the tool, or
   "as client" to see exactly what the client sees on that link.
+
+## v65
+Client surcharge or discount per deliverable and per quote, hidden from the client, admin only, separate profit lines, below-cost flag and send confirmation. See CLIENT-ADJUSTMENTS.md.
