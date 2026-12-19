@@ -145,13 +145,12 @@
         <div class="estd-s">Built with Value. Delivered with Precision. Backed by Integrity.</div>
       </div>
       <div class="estd-intro">Choosing a landscaping contractor is about more than comparing a number at the bottom of a quotation. Every Estate Landscapers project is guided by six commitments that define how we work and how we look after our clients.</div>
-      ${d.estateStandard.map(e => `<div class="estd-i">
-        <div class="estd-n">${esc(e.n)}</div>
+      <div class="estd-grid">${d.estateStandard.map(e => `<details class="estd-i" open>
+        <summary><span class="estd-n">${esc(e.n)}</span><span class="estd-ti">${esc(e.title)}</span></summary>
         <div class="estd-b">
-          <div class="estd-ti">${esc(e.title)}</div>
           <div class="estd-p">${esc(e.body)}</div>
           <div class="estd-c">${esc(e.commit)}</div>
-        </div></div>`).join('')}
+        </div></details>`).join('')}</div>
       <div class="estd-vpi">
         <div><b>VALUE</b><span>Investing where it makes the greatest difference — not simply the cheapest price.</span></div>
         <div><b>PRECISION</b><span>From set-out to the final edge, level and planting position.</span></div>
@@ -185,10 +184,82 @@
     const sampleBanner = D.isSample ? `<div style="background:#FFF4E5;border-bottom:2px solid #E08600;color:#5a3a00;padding:12px 16px;font-size:14px;line-height:1.45;">
         <b>Sample quote — for illustration.</b> This is an example job, not your quote. Prices are indicative only. Try the Essential, Premium and Luxe packages to see how the scope and price change — your own quote will arrive the same way.</div>` : '';
     const earlierBanner = D.superseded ? `<div class="earlier-bar"><div>${D.status === 'accepted' ? `<b>This is the version you signed.</b> ${D.current ? `Quote ${esc(D.current.quoteNumber)} has been issued since.` : 'A newer version has been issued since.'} This one is shown here for reference.` : `<b>This is an earlier version of your quote.</b> ${D.current ? `Quote ${esc(D.current.quoteNumber)} has replaced it.` : 'A newer version has replaced it.'} It is shown here for reference only and cannot be accepted.`}</div>${D.current ? `<a class="btn btn-blue" href="${esc(D.current.url)}">View your current quote &rarr;</a>` : ''}</div>` : '';
+    // ---- v67: the page uses the whole screen and shows every package's price at once. ----
+    // Wide screens get a compare table; phones get swipe cards. Both are in the page and CSS
+    // shows the one that fits, so turning a tablet or resizing a window just works.
+    const canChoose = !accepted && !D.superseded && !D.mixed;       // a selection set by the office is compared, not switched
+    const canAccept = !accepted && !D.superseded && !D.isSample;
+    const s2 = D.scope2Total || 0;
+    const surOf = t => (D.surchargePerTier ? D.surchargePerTier[t] || 0 : 0);
+    const exOf = t => D.tierTotals[t] + s2 + surOf(t);
+    const mineEx = D.mixed ? D.mixed.sellExGst + s2 + surOf(D.mixed.base) : 0;
+    const lineTierOf = d => (D.mixed ? (d.tierOverride || D.mixed.base) : null);
+    const sameAll = d => TIERS.every(t => d.perTier[t].price === d.perTier.Basic.price && (d.perTier[t].spec || '') === (d.perTier.Basic.spec || ''));
+    const remLine = d => d.behaviour === 'remeasurable' ? `<div class="rem-line">&#9878; ${esc(String(d.qty))} ${esc(d.unit)} @ ${money(d.perTier.Basic.rate)}/${esc(d.unit)} &mdash; remeasurable: final quantity measured on site${d.sharedEnabled ? ` &middot; shared ${d.sharedPct}% with neighbour` : ''}</div>` : (d.sharedEnabled ? `<div class="rem-line">Shared ${d.sharedPct}% with neighbour</div>` : '');
+    const diffTxt = t => t === 'Basic' ? 'Entry specification' : (eoFor(t) >= 0 ? '+' : '&minus;') + money(Math.abs(eoFor(t)) * 1.1) + ' vs Essential';
+    const surNames = (D.surcharges || []).map(s => esc(s.code) + ' ' + esc(s.name) + (s.kind === 'percent' ? ` (+${s.rate}%)` : '')).join(', ');
+    const anySur = TIERS.some(t => surOf(t) > 0) && D.surcharges && D.surcharges.length;
+    const validBadge = `<span class="badge amber">Valid ${D.validityDays} days &mdash; until ${esc(D.validUntil)}</span>`;
+    const greenBadges = badges.filter(b => b.includes('badge green'));
+    const sitePlan = cap => D.hasSiteplan ? `<div class="siteplan-wrap"><img class="siteplan-img" src="/api/public/quote/${token}/siteplan" alt="Site plan" draggable="false"><div class="siteplan-cap">Your site &mdash; ${cap} to enlarge</div></div>` : '';
+    const mixedLines = D.mixed ? D.mixed.changes.map(c => `${esc(c.code)} ${esc(c.name)}: <b>${esc(tl(c.to))}</b>, ${c.delta >= 0 ? '+' : '&minus;'}$${Math.abs(c.delta).toLocaleString('en-AU')}`) : [];
+
+    // ---- wide: compare table ----
+    const cmpRow = d => {
+      const same = sameAll(d), lt = lineTierOf(d);
+      const cells = same
+        ? `<td colspan="3" class="c-same"><div class="c-in">${d.perTier.Basic.spec && d.perTier.Basic.spec !== d.name ? `<div class="c-spec">${esc(d.perTier.Basic.spec)}</div>` : ''}<div class="c-price">${money(d.perTier.Basic.price)}</div><span class="same-tag">Same in every package</span></div></td>`
+        : TIERS.map(t => `<td class="c-${t}${lt === t ? ' mine' : ''}"><div class="c-in"><div class="c-spec">${esc(d.perTier[t].spec || d.name)}</div><div class="c-price">${money(d.perTier[t].price)}</div>${lt === t ? '<span class="mine-tag">Your choice</span>' : ''}</div></td>`).join('');
+      return `<tr data-line="${esc(d.code)}"><th scope="row"><div class="r-name"><span class="code">${esc(d.code)}</span>${esc(d.name)}</div>${remLine(d)}${scopeHtml(d.description)}</th>${cells}</tr>`;
+    };
+    const footRow = (label, f, cls) => `<tr class="${cls || ''}"><th scope="row">${label}</th>${TIERS.map(t => `<td class="c-${t}">${money(f(t))}</td>`).join('')}</tr>`;
+    const cmpTable = `<div class="cmp-wrap deliv-box only-wide"><table class="cmp" id="cmp">
+      <thead><tr><th scope="col" class="cmp-lead"><div class="cmp-t">Compare packages</div><div class="cmp-s">Totals include ${[s2 > 0 ? 'Scope 2 disposal' : '', anySur ? 'site surcharges' : '', 'GST'].filter(Boolean).join(', ').replace(/, GST$/, ' and GST')}.</div></th>
+        ${TIERS.map(t => `<th scope="col" class="c-${t}"><div class="h-name">${tl(t)}<span class="h-sel">Selected</span></div><div class="h-total">${money(exOf(t) * 1.1)}</div><div class="h-diff">inc. GST<br>${diffTxt(t)}</div><div class="h-desc">${esc(D.pkgDesc[t] || '')}</div></th>`).join('')}</tr></thead>
+      <tbody>
+        <tr class="choose-row"><th scope="row"><div class="cmp-t">Scope 1 &mdash; Landscaping Works Deliverables</div><div class="cmp-s">Where a deliverable changes with the package, all three options are shown${D.mixed ? ' and yours is in blue' : ''}. Where it does not, the price is shown once.</div></th>
+          ${TIERS.map(t => `<td class="c-${t}">${canChoose ? `<button class="btn-choose" data-t="${t}">Choose ${tl(t)}</button>` : ''}</td>`).join('')}</tr>
+        ${D.scope1.map(cmpRow).join('')}
+      </tbody>
+      <tfoot>
+        ${footRow('Scope 1 subtotal', t => D.tierTotals[t])}
+        ${s2 > 0 ? footRow(`Scope 2 &mdash; disposal of construction waste, est. ${esc(String(D.scope2[0].qty))} m&sup3; at ${money(D.scope2[0].perTier.Standard.rate)}/m&sup3; (remeasurable)`, () => s2) : ''}
+        ${anySur ? footRow('Site-specific surcharges &mdash; ' + surNames, surOf) : ''}
+        ${footRow('GST (10%)', t => exOf(t) * 0.1)}
+        ${footRow('Total inc. GST', t => exOf(t) * 1.1, 'grand')}
+      </tfoot></table></div>`;
+
+    // ---- narrow: swipe cards ----
+    const vary = D.scope1.filter(d => !sameAll(d)), fixed = D.scope1.filter(sameAll);
+    const cardLines = t => vary.map(d => { const lt = t === 'mine' ? lineTierOf(d) : t; const up = t === 'mine' ? !!d.tierOverride && d.tierOverride !== D.mixed.base : lineTierOf(d) === t;
+      return `<div class="pc-line${up ? ' hi' : ''}"><div><span>${esc(d.name)}${t === 'mine' ? ' &middot; ' + tl(lt) + (up ? ' (changed)' : '') : ''}</span><b>${esc(d.perTier[lt].spec || d.name)}</b></div><em>${money(d.perTier[lt].price)}</em></div>`; }).join('');
+    const order = D.mixed ? TIERS : [tier, ...TIERS.filter(t => t !== tier)];
+    const pkgCard = t => `<section class="pcard" data-t="${t}"><h3>${tl(t)}<span class="h-sel">Selected</span></h3><div class="pc-total">${money(exOf(t) * 1.1)}</div><div class="pc-sub">inc. GST &middot; ${diffTxt(t)}</div><div class="pc-desc">${esc(D.pkgDesc[t] || '')}</div>${cardLines(t)}
+      ${canChoose ? `<button class="btn-choose" data-t="${t}">Choose ${tl(t)}</button>${canAccept ? `<button class="btn btn-blue btn-acc" data-acc="1">Accept ${tl(t)} &amp; review contract</button>` : ''}` : ''}</section>`;
+    const mineCard = D.mixed ? `<section class="pcard mine"><h3>Your selection</h3><div class="pc-total">${money(mineEx * 1.1)}</div><div class="pc-sub">inc. GST &middot; ${esc(tl(D.mixed.base))} with ${D.mixed.changes.length} change${D.mixed.changes.length > 1 ? 's' : ''}</div>${cardLines('mine')}
+      ${canAccept ? '<button class="btn btn-blue btn-acc" data-acc="1">Accept your selection</button>' : ''}</section>` : '';
+    const nCards = order.length + (D.mixed ? 1 : 0);
+    const itemRow = (d, showSpec) => { const lt = lineTierOf(d) || tier; return `<div class="irow" data-line="${esc(d.code)}"><div class="irow-top"><span>${esc(d.name)}</span>${showSpec ? '' : `<b>${money(d.perTier.Basic.price)}</b>`}</div>${remLine(d)}${d.description ? `<details class="iscope"><summary>Show full scope</summary>${scopeHtml(d.description)}</details>` : ''}</div>`; };
+    const cards = `<div class="only-narrow">
+      <div class="swipe-hint">${D.mixed ? 'Your selection first &middot; swipe to compare packages' : 'Swipe to compare packages'}</div>
+      <div class="pkg-row pcards" id="pcards">${mineCard}${order.map(pkgCard).join('')}</div>
+      <div class="pdots" id="pdots">${Array.from({ length: nCards }).map((_, i) => `<span class="${i === 0 ? 'on' : ''}"></span>`).join('')}<small>${(D.mixed ? ['Yours'] : []).concat(order.map(tl)).join(' &middot; ')}</small></div>
+      ${vary.length ? `<div class="list-t">Changes with your package &mdash; scope</div><div class="ilist">${vary.map(d => itemRow(d, true)).join('')}</div>` : ''}
+      ${fixed.length ? `<div class="list-t">Included in every package</div><div class="ilist deliv-box">${fixed.map(d => itemRow(d, false)).join('')}</div>` : ''}
+    </div>`;
+
+    const selBar = (D.mixed || canChoose || accepted) ? `<div class="selbar mixed-box only-wide" id="selBar">
+        <div class="sb-main"><div class="sb-t">${D.mixed ? 'Your selection' : accepted ? 'Accepted package' : 'Selected package'}</div>
+          <div class="sb-h" id="sbHead">${D.mixed ? `${esc(tl(D.mixed.base))} package, with ${D.mixed.changes.length} change${D.mixed.changes.length > 1 ? 's' : ''}` : ''}</div>
+          ${D.mixed ? `<div class="sb-s">${mixedLines.join(' &middot; ')}</div>` : '<div class="sb-s" id="sbSub"></div>'}</div>
+        <div class="sb-total"><b id="sbTotal"></b><span>Total inc. GST</span></div>
+        ${canAccept ? '<button class="btn btn-blue btn-acc" data-acc="1">Accept and review contract</button>' : ''}
+      </div>` : '';
+
     root.innerHTML = `
-    <div class="frame" oncontextmenu="return false">
+    <div class="frame q2" oncontextmenu="return false">
       ${sampleBanner}${earlierBanner}
-      <div class="hero">
+      <div class="hero only-narrow">
         <img class="logo-full" src="/assets/logo-full.png" alt="Estate Landscapers">
         <div class="eyebrow">${heading}</div>
         <div class="who">${esc(D.client || '')}</div>
@@ -196,21 +267,30 @@
         <div class="badges">${badges.join('')}</div>
         <div class="company-addr">${esc(c.name || 'Estate Landscapers')} &middot; ${esc(c.address || '')}${c.abn ? ' &middot; ' + esc(c.abn) : ''}</div>
       </div>
-      ${accepted ? `<div class="accepted-banner">&#10003; Accepted &mdash; ${esc(tl(D.acceptedPackage))} package. Thank you! A signed copy has been emailed to you.</div>` : ''}
-      ${D.hasSiteplan ? `<div class="siteplan-wrap top"><img id="siteplan" src="/api/public/quote/${token}/siteplan" alt="Site plan" draggable="false"><div class="siteplan-cap">Your site &mdash; tap to enlarge</div></div>` : ''}
-      ${accepted ? '' : `<div class="howto">
-        <div class="ht-t">How to read this quote</div>
-        <div class="ht-b">Tap <b>Essential</b>, <b>Premium</b> or <b>Luxe</b> to compare three levels of finish &mdash; the prices and specifications below update instantly. Items marked <span class="chg-badge">changes with package</span> are the ones that differ; everything else stays the same whichever you choose. When you're happy, tap <b>Accept</b> at the bottom to review the full contract and sign. Nothing is locked in until you sign.</div>
-      </div>`}
-      ${D.mixed ? `<div class="mixed-box">
-        <div class="mb-t">Your selection</div>
-        <div class="mb-h">${esc(tl(D.mixed.base))} package, with ${D.mixed.changes.length} change${D.mixed.changes.length > 1 ? 's' : ''}</div>
-        ${D.mixed.changes.map(c => `<div class="mb-line"><span>${c.up ? '&uarr;' : '&darr;'} ${esc(c.code)} ${esc(c.name)} &mdash; <b>${esc(tl(c.to))}</b></span><span class="${c.up ? 'mb-up' : 'mb-down'}">${c.delta >= 0 ? '+' : '&minus;'}$${Math.abs(c.delta).toLocaleString('en-AU')}</span></div>`).join('')}
-      </div><div class="pkg-desc" id="pkgDesc" style="display:none;"></div>` : `<div class="pkg-row" id="pkgRow">
-        ${TIERS.map(t => `<div class="pkg ${t === tier ? 'on' : ''}" data-t="${t}"><b>${tl(t)}</b><div class="eo">${t === 'Basic' ? 'Entry spec' : '+' + money(eoFor(t)) + ' vs Essential'}</div></div>`).join('')}
+      <div class="hero hero-wide only-wide">
+        <div class="hw-left">
+          <img class="hw-logo" src="/assets/logo-full.png" alt="Estate Landscapers">
+          <div><div class="hw-title">${esc(D.projectTitle || 'Landscape Works')} Fee Proposal</div>
+            <div class="hw-who">${esc(D.client || '')}</div>
+            <div class="hw-addr">${esc(D.address || '')}</div></div>
+          <div class="badges">${greenBadges[0] || ''}${c.abn ? `<span class="badge green">&#10003; ${esc(c.abn)}</span>` : ''}${greenBadges.slice(1).join('')}</div>
+          <div class="hw-co">${esc(c.address || '')}</div>
+        </div>
+        <div class="hw-right">
+          <div class="hw-q"><div class="hw-qn">Quote ${esc(D.quoteNumber)}</div>${validBadge}</div>
+          ${sitePlan('click')}
+        </div>
       </div>
-      <div class="pkg-desc" id="pkgDesc"></div>`}
-      <div class="box deliv-box"><div class="box-title">Scope 1 &mdash; Landscaping Works Deliverables</div><div id="delivs"></div></div>
+      ${accepted ? `<div class="accepted-banner">&#10003; Accepted &mdash; ${esc(tl(D.acceptedPackage))} package. Thank you! A signed copy has been emailed to you.</div>` : ''}
+      ${D.hasSiteplan ? `<div class="only-narrow">${sitePlan('tap').replace('siteplan-wrap', 'siteplan-wrap top')}</div>` : ''}
+      ${accepted || D.mixed ? '' : `<div class="howto">
+        <div class="ht-t">How to read this quote</div>
+        <div class="ht-b"><b>Essential</b>, <b>Premium</b> and <b>Luxe</b> are three levels of finish, shown side by side with their totals. Items that change with the package show all three options; everything else is the same whichever you choose and is priced once. Choose a package, then tap <b>Accept</b> to review the full contract and sign. Nothing is locked in until you sign.</div>
+      </div>`}
+      ${selBar}
+      ${cmpTable}
+      ${cards}
+      <div class="pkg-desc" id="pkgDesc" style="display:none;"></div>
       ${D.scope2 && D.scope2.length ? `<div class="box s2"><div class="box-title">Scope 2 &mdash; Disposal of Construction Waste</div>
         <div style="font-size:12.5px;color:var(--grey);line-height:1.6;">Estimated ${esc(String(D.scope2[0].qty))} m&sup3; at <b style="color:var(--ink)">${money(D.scope2[0].perTier.Standard.rate)}/m&sup3; &mdash; remeasurable</b>. Completed at cost + 15%, substantiated by disposal invoices. Final cost adjusted on actual quantities removed.</div></div>` : ''}
       ${D.siteNotes ? `<div class="notes-box"><div class="nt">Site-specific notes from our team</div><div class="nb">${esc(D.siteNotes)}</div></div>` : ''}
@@ -219,7 +299,7 @@
       <div class="total-card" id="totalCard"></div>
       <div class="pay"><b>Payment schedule</b><br>${esc(D.paymentScheduleText || '')}</div>
       ${accepted ? '' : D.superseded ? `<div class="cta-wrap"><div class="cta-sub" style="font-size:14px;"><b>This earlier version is for reference only.</b> To go ahead, accept your current quote.</div>${D.current ? `<a class="btn btn-blue" style="margin-top:10px;display:inline-block;text-decoration:none;" href="${esc(D.current.url)}">View quote ${esc(D.current.quoteNumber)} &rarr;</a>` : ''}</div>` : D.isSample ? `<div class="cta-wrap"><div class="cta-sub" style="font-size:14px;"><b>This sample can't be accepted.</b> When your own quote arrives, this is where you'll choose a package and sign.</div></div>`
-        : `<div class="cta-wrap"><button class="btn btn-blue" id="acceptBtn">Accept <span id="acceptTier">${tl(tier)}</span> package &amp; review contract &rarr;</button>
+        : `<div class="cta-wrap"><button class="btn btn-blue" id="acceptBtn">Accept <span id="acceptTier">${tl(tier)}</span> ${D.mixed ? '' : 'package '}&amp; review contract &rarr;</button>
         <div class="cta-sub">You'll review the full contract, warranty and your protections before signing.</div></div>`}
       <footer>${esc(c.tagline || 'Integrity. Precision. Value.')}</footer>
       <div class="wm" aria-hidden="true">${Array.from({ length: 24 }).map(() => `<span>Prepared by Estate Landscapers &middot; Quote ${esc(D.quoteNumber || '')} &middot; Not for distribution</span>`).join('')}</div>
@@ -227,11 +307,16 @@
     </div>`;
 
     if (D.mixed) tier = D.mixed.base; // price shown = base package with per-line overrides already applied server-side
-    document.querySelectorAll('.pkg').forEach(p => {
-      p.addEventListener('click', () => { tier = p.dataset.t; track('package_select', { tier }); renderDynamic(); });
-      p.addEventListener('mouseenter', () => { document.getElementById('pkgDesc').innerHTML = descHtml(p.dataset.t); });
-      p.addEventListener('mouseleave', () => { document.getElementById('pkgDesc').innerHTML = descHtml(tier); });
-    });
+    if (accepted && D.acceptedPackage && TIERS.includes(D.acceptedPackage)) tier = D.acceptedPackage;
+    document.querySelectorAll('.btn-choose').forEach(p => p.addEventListener('click', () => { tier = p.dataset.t; track('package_select', { tier }); renderDynamic(); }));
+    document.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => { track('accept_open', { tier }); openEsign(); }));
+    // Dots under the swipe cards follow the card in view.
+    const pc = document.getElementById('pcards'), pd = document.getElementById('pdots');
+    if (pc && pd) pc.addEventListener('scroll', () => { const w = pc.firstElementChild ? pc.firstElementChild.offsetWidth + 12 : 1; const i = Math.round(pc.scrollLeft / w); pd.querySelectorAll('span').forEach((s, k) => s.classList.toggle('on', k === i)); }, { passive: true });
+    // The six commitments are open on a wide screen and tap-to-open on a phone.
+    const wideMq = window.matchMedia('(min-width:1000px)');
+    const syncWide = () => document.querySelectorAll('.estd details').forEach(dt => { dt.open = wideMq.matches; });
+    syncWide(); if (wideMq.addEventListener) wideMq.addEventListener('change', syncWide);
     protectDrawing();
     const ab = document.getElementById('acceptBtn');
     if (ab) ab.addEventListener('click', () => { track('accept_open', { tier }); openEsign(); });
@@ -239,47 +324,39 @@
   }
 
   function protectDrawing() {
-    const sp = document.getElementById('siteplan');
-    if (!sp) return;
-    sp.addEventListener('contextmenu', e => e.preventDefault());
-    sp.addEventListener('dragstart', e => e.preventDefault());
-    sp.addEventListener('click', () => {
-      const lb = document.createElement('div'); lb.className = 'lightbox';
-      lb.innerHTML = `<img src="/api/public/quote/${token}/siteplan" draggable="false" oncontextmenu="return false">`;
-      lb.addEventListener('click', () => lb.remove());
-      lb.addEventListener('contextmenu', e => e.preventDefault());
-      document.body.appendChild(lb);
+    document.querySelectorAll('.siteplan-img').forEach(sp => {
+      sp.addEventListener('contextmenu', e => e.preventDefault());
+      sp.addEventListener('dragstart', e => e.preventDefault());
+      sp.addEventListener('click', () => {
+        const lb = document.createElement('div'); lb.className = 'lightbox';
+        lb.innerHTML = `<img src="/api/public/quote/${token}/siteplan" draggable="false" oncontextmenu="return false">`;
+        lb.addEventListener('click', () => lb.remove());
+        lb.addEventListener('contextmenu', e => e.preventDefault());
+        document.body.appendChild(lb);
+      });
     });
   }
 
   function descHtml(t) { return `<b>${tl(t)}:</b> ${esc(D.pkgDesc[t] || '')}`; }
 
+  // Nothing is rebuilt when the client picks a package: the table and cards stay as they are
+  // and only the highlight, the totals and the button wording change.
   function renderDynamic() {
-    document.querySelectorAll('.pkg').forEach(p => p.classList.toggle('on', p.dataset.t === tier));
-    if (!D.mixed) document.getElementById('pkgDesc').innerHTML = descHtml(tier);
-    const at = document.getElementById('acceptTier'); if (at) at.textContent = tl(tier);
-    document.getElementById('delivs').innerHTML = D.scope1.map(d => {
-      const lineTier = (D.mixed && d.tierOverride) ? d.tierOverride : tier;
-      const pt = d.perTier[lineTier];
-      const eo = pt.price - d.perTier.Basic.price;
-      const isRem = d.behaviour === 'remeasurable';
-      const shared = d.sharedEnabled ? ` &middot; shared ${d.sharedPct}% with neighbour` : '';
-      const alts = d.changes ? TIERS.filter(t => t !== lineTier && d.alternates[t] && d.alternates[t] !== pt.spec)
-        .map(t => `${tl(t)}: ${d.alternates[t]}`).join(' \u00B7 ') : '';
-      return `<div class="deliv${d.changes ? ' varies' : ''}" data-line="${esc(d.code)}">
-        <div class="t"><span class="code">${esc(d.code)}</span>${esc(d.name)}${d.changes ? '<span class="chg-badge">changes with package</span>' : ''}</div>
-        <div class="spec-line"><div class="n">${esc(pt.spec || d.name)}</div><div class="p">${money(pt.price)}</div></div>
-        ${alts ? `<div class="alt-line">Other packages &mdash; ${esc(alts)}</div>` : ''}
-        ${scopeHtml(d.description)}
-        ${isRem ? `<div class="rem-line">&#9878; ${esc(String(d.qty))} ${esc(d.unit)} @ ${money(pt.rate)}/${esc(d.unit)} &mdash; remeasurable: final quantity measured on site${shared}</div>` : ''}
-        ${eo > 0 ? `<div class="eo-line">+${money(eo)} over the Essential spec for this item</div>` : ''}</div>`;
-    }).join('');
+    const mixed = !!D.mixed;
+    const cmp = document.getElementById('cmp');
+    if (cmp) { TIERS.forEach(t => cmp.classList.toggle('sel-' + t, !mixed && t === tier)); }
+    document.querySelectorAll('.pcard[data-t]').forEach(c => c.classList.toggle('on', !mixed && c.dataset.t === tier));
+    const at = document.getElementById('acceptTier'); if (at) at.textContent = mixed ? 'your selection' : tl(tier);
     // Total = (Scope 1 + Scope 2) x (1 + % surcharges) + fixed surcharges, then GST
     const sub = D.mixed ? D.mixed.sellExGst : D.tierTotals[tier];
     const s2 = D.scope2Total || 0;
     const works = sub + s2;
     const sur = D.surchargePerTier ? D.surchargePerTier[tier] : 0;
     const exGst = works + sur;
+    const sh = document.getElementById('sbHead'), ss = document.getElementById('sbSub'), st = document.getElementById('sbTotal');
+    if (sh && !mixed) sh.textContent = tl(tier) + ' package';
+    if (ss && !mixed) ss.textContent = D.pkgDesc[tier] || '';
+    if (st) st.textContent = money(exGst * 1.1);
     let rows = `<div class="r"><span>Scope 1 subtotal &mdash; ${D.mixed ? tl(D.mixed.base) + ' + changes' : tl(tier)}</span><span>${money(sub)}</span></div>`;
     if (s2 > 0) rows += `<div class="r"><span>Scope 2 disposal (est. &mdash; remeasurable)</span><span>${money(s2)}</span></div>`;
     if (sur > 0 && D.surcharges && D.surcharges.length)
@@ -288,6 +365,7 @@
     rows += `<div class="r g"><span>Total inc. GST</span><span>${money(exGst * 1.1)}</span></div>`;
     document.getElementById('totalCard').innerHTML = rows;
   }
+
 
   function openEsign() {
     let step = 1, reviewed = false, sigMode = 'type', sigDrawn = false;

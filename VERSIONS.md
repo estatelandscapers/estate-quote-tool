@@ -14,3 +14,6 @@ Client surcharge or discount per deliverable and per quote, hidden from the clie
 
 ## v66
 Every quote email is on the lead History with open tracking; failed and bounced sends show as failed with the reason; ZeptoMail bounce reports; check for sent quotes missing from History; one-off backfill. See HISTORY-EMAILS.md.
+
+## v67
+Client quote page rebuilt: full-width compare table on wide screens, swipe cards on phones, all package totals visible at once. See QUOTE-PAGE-V67.md.
