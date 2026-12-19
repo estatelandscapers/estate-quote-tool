@@ -17,3 +17,6 @@ Every quote email is on the lead History with open tracking; failed and bounced 
 
 ## v67
 Client quote page rebuilt: full-width compare table on wide screens, swipe cards on phones, all package totals visible at once. See QUOTE-PAGE-V67.md.
+
+## v68
+Quote page: a tick ("I have read the full content of this quote, including the site-specific notes") above every Accept button, required before Accept and saved with the signing acknowledgements; quote number beside the title; member badge on the second row.

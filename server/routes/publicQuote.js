@@ -241,7 +241,7 @@ router.post('/:token/sign', async (req, res) => {
   { const sq = getQ(req.params.token); if (sq && sq.is_sample) return res.status(403).json({ error: 'This is a sample quote and cannot be accepted. Your own quote will arrive separately.' }); }
   const q = getQ(req.params.token);
   if (!q) return res.status(404).json({ error: 'Not found' });
-  const { tier, name, signature, email, consent } = req.body || {};
+  const { tier, name, signature, email, consent, readAck } = req.body || {};
   if (!['Basic', 'Standard', 'Premium'].includes(tier)) return res.status(400).json({ error: 'Bad tier' });
   if (!name || !name.trim()) return res.status(400).json({ error: 'Name required' });
   // An earlier version can be read but never signed: only the current quote can be accepted.
@@ -250,6 +250,12 @@ router.post('/:token/sign', async (req, res) => {
   // shows exactly what the signer agreed to, not what the page says today.
   const consentText = Array.isArray(consent) ? consent.map(s => String(s).trim()).filter(Boolean) : [];
   if (consentText.length < 2) return res.status(400).json({ error: 'Please tick both confirmation boxes before signing.' });
+  // v68: the "I have read the full quote" tick on the quote page is kept with the other acknowledgements,
+  // with the time it was ticked. It is not required here, so a page a client already had open can still sign.
+  if (readAck && readAck.text) {
+    const at = new Date(readAck.at); const ok = !isNaN(at) && Math.abs(Date.now() - at.getTime()) < 7 * 86400000;
+    consentText.push(String(readAck.text).replace(/\s+/g, ' ').trim().slice(0, 300) + ` (ticked on the quote page at ${sydneyTime((ok ? at : new Date()).toISOString())} Sydney time)`);
+  }
   if (q.status === 'accepted' && q.signed_name) return res.status(409).json({ error: 'This quote has already been signed.' });
 
   // req.ip honours X-Forwarded-For under trust proxy (set in index.js); the raw header can

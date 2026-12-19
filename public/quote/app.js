@@ -19,6 +19,7 @@
   const TIERS = ['Basic', 'Standard', 'Premium'];
   const TIER_LABEL = { Basic: 'Essential', Standard: 'Premium', Premium: 'Luxe' }; const tl = t => TIER_LABEL[t] || t;   // names shown; the keys stay Basic/Standard/Premium
   let D = null, tier = 'Standard';
+  let ackAt = null;   // v68: when the client ticked "I have read the full quote"; needed before Accept
 
   function track(type, payload) { api('/event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, payload }) }).catch(() => {}); }
 
@@ -204,6 +205,11 @@
     const sitePlan = cap => D.hasSiteplan ? `<div class="siteplan-wrap"><img class="siteplan-img" src="/api/public/quote/${token}/siteplan" alt="Site plan" draggable="false"><div class="siteplan-cap">Your site &mdash; ${cap} to enlarge</div></div>` : '';
     const mixedLines = D.mixed ? D.mixed.changes.map(c => `${esc(c.code)} ${esc(c.name)}: <b>${esc(tl(c.to))}</b>, ${c.delta >= 0 ? '+' : '&minus;'}$${Math.abs(c.delta).toLocaleString('en-AU')}`) : [];
 
+    // v68: the client confirms they have read the whole quote before any Accept button works.
+    const ackText = D.siteNotes
+      ? 'I have read the full content of this quote, including the site-specific notes from the Estate Landscapers team. I understand they form part of the contract.'
+      : 'I have read the full content of this quote, including the scope, inclusions and exclusions. I understand it forms part of the contract.';
+    const ackHtml = `<label class="ack"><input type="checkbox" class="ack-box"><span class="ack-t">${ackText}</span></label><div class="ack-err">Please tick the box to confirm before accepting.</div>`;
     // ---- wide: compare table ----
     const cmpRow = d => {
       const same = sameAll(d), lt = lineTierOf(d);
@@ -235,9 +241,9 @@
       return `<div class="pc-line${up ? ' hi' : ''}"><div><span>${esc(d.name)}${t === 'mine' ? ' &middot; ' + tl(lt) + (up ? ' (changed)' : '') : ''}</span><b>${esc(d.perTier[lt].spec || d.name)}</b></div><em>${money(d.perTier[lt].price)}</em></div>`; }).join('');
     const order = D.mixed ? TIERS : [tier, ...TIERS.filter(t => t !== tier)];
     const pkgCard = t => `<section class="pcard" data-t="${t}"><h3>${tl(t)}<span class="h-sel">Selected</span></h3><div class="pc-total">${money(exOf(t) * 1.1)}</div><div class="pc-sub">inc. GST &middot; ${diffTxt(t)}</div><div class="pc-desc">${esc(D.pkgDesc[t] || '')}</div>${cardLines(t)}
-      ${canChoose ? `<button class="btn-choose" data-t="${t}">Choose ${tl(t)}</button>${canAccept ? `<button class="btn btn-blue btn-acc" data-acc="1">Accept ${tl(t)} &amp; review contract</button>` : ''}` : ''}</section>`;
+      ${canChoose ? `<button class="btn-choose" data-t="${t}">Choose ${tl(t)}</button>${canAccept ? `<div class="pc-acc">${ackHtml}<button class="btn btn-blue btn-acc" data-acc="1">Accept ${tl(t)} &amp; review contract</button></div>` : ''}` : ''}</section>`;
     const mineCard = D.mixed ? `<section class="pcard mine"><h3>Your selection</h3><div class="pc-total">${money(mineEx * 1.1)}</div><div class="pc-sub">inc. GST &middot; ${esc(tl(D.mixed.base))} with ${D.mixed.changes.length} change${D.mixed.changes.length > 1 ? 's' : ''}</div>${cardLines('mine')}
-      ${canAccept ? '<button class="btn btn-blue btn-acc" data-acc="1">Accept your selection</button>' : ''}</section>` : '';
+      ${canAccept ? `<div class="pc-acc">${ackHtml}<button class="btn btn-blue btn-acc" data-acc="1">Accept your selection</button></div>` : ''}</section>` : '';
     const nCards = order.length + (D.mixed ? 1 : 0);
     const itemRow = (d, showSpec) => { const lt = lineTierOf(d) || tier; return `<div class="irow" data-line="${esc(d.code)}"><div class="irow-top"><span>${esc(d.name)}</span>${showSpec ? '' : `<b>${money(d.perTier.Basic.price)}</b>`}</div>${remLine(d)}${d.description ? `<details class="iscope"><summary>Show full scope</summary>${scopeHtml(d.description)}</details>` : ''}</div>`; };
     const cards = `<div class="only-narrow">
@@ -253,7 +259,7 @@
           <div class="sb-h" id="sbHead">${D.mixed ? `${esc(tl(D.mixed.base))} package, with ${D.mixed.changes.length} change${D.mixed.changes.length > 1 ? 's' : ''}` : ''}</div>
           ${D.mixed ? `<div class="sb-s">${mixedLines.join(' &middot; ')}</div>` : '<div class="sb-s" id="sbSub"></div>'}</div>
         <div class="sb-total"><b id="sbTotal"></b><span>Total inc. GST</span></div>
-        ${canAccept ? '<button class="btn btn-blue btn-acc" data-acc="1">Accept and review contract</button>' : ''}
+        ${canAccept ? `<div class="sb-acc">${ackHtml}<button class="btn btn-blue btn-acc" data-acc="1">Accept and review contract</button></div>` : ''}
       </div>` : '';
 
     root.innerHTML = `
@@ -270,14 +276,14 @@
       <div class="hero hero-wide only-wide">
         <div class="hw-left">
           <img class="hw-logo" src="/assets/logo-full.png" alt="Estate Landscapers">
-          <div><div class="hw-title">${esc(D.projectTitle || 'Landscape Works')} Fee Proposal</div>
+          <div><div class="hw-title">${esc(D.projectTitle || 'Landscape Works')} Fee Proposal <span class="hw-qn">&middot; Quote ${esc(D.quoteNumber)}</span></div>
             <div class="hw-who">${esc(D.client || '')}</div>
             <div class="hw-addr">${esc(D.address || '')}</div></div>
-          <div class="badges">${greenBadges[0] || ''}${c.abn ? `<span class="badge green">&#10003; ${esc(c.abn)}</span>` : ''}${greenBadges.slice(1).join('')}</div>
+          <div class="badges">${greenBadges[0] || ''}${c.abn ? `<span class="badge green">&#10003; ${esc(c.abn)}</span>` : ''}<span class="brk"></span>${greenBadges.slice(1).join('')}</div>
           <div class="hw-co">${esc(c.address || '')}</div>
         </div>
         <div class="hw-right">
-          <div class="hw-q"><div class="hw-qn">Quote ${esc(D.quoteNumber)}</div>${validBadge}</div>
+          <div class="hw-q">${validBadge}</div>
           ${sitePlan('click')}
         </div>
       </div>
@@ -299,7 +305,7 @@
       <div class="total-card" id="totalCard"></div>
       <div class="pay"><b>Payment schedule</b><br>${esc(D.paymentScheduleText || '')}</div>
       ${accepted ? '' : D.superseded ? `<div class="cta-wrap"><div class="cta-sub" style="font-size:14px;"><b>This earlier version is for reference only.</b> To go ahead, accept your current quote.</div>${D.current ? `<a class="btn btn-blue" style="margin-top:10px;display:inline-block;text-decoration:none;" href="${esc(D.current.url)}">View quote ${esc(D.current.quoteNumber)} &rarr;</a>` : ''}</div>` : D.isSample ? `<div class="cta-wrap"><div class="cta-sub" style="font-size:14px;"><b>This sample can't be accepted.</b> When your own quote arrives, this is where you'll choose a package and sign.</div></div>`
-        : `<div class="cta-wrap"><button class="btn btn-blue" id="acceptBtn">Accept <span id="acceptTier">${tl(tier)}</span> ${D.mixed ? '' : 'package '}&amp; review contract &rarr;</button>
+        : `<div class="cta-wrap"><div class="cta-ack">${ackHtml}</div><button class="btn btn-blue" id="acceptBtn">Accept <span id="acceptTier">${tl(tier)}</span> ${D.mixed ? '' : 'package '}&amp; review contract &rarr;</button>
         <div class="cta-sub">You'll review the full contract, warranty and your protections before signing.</div></div>`}
       <footer>${esc(c.tagline || 'Integrity. Precision. Value.')}</footer>
       <div class="wm" aria-hidden="true">${Array.from({ length: 24 }).map(() => `<span>Prepared by Estate Landscapers &middot; Quote ${esc(D.quoteNumber || '')} &middot; Not for distribution</span>`).join('')}</div>
@@ -309,7 +315,18 @@
     if (D.mixed) tier = D.mixed.base; // price shown = base package with per-line overrides already applied server-side
     if (accepted && D.acceptedPackage && TIERS.includes(D.acceptedPackage)) tier = D.acceptedPackage;
     document.querySelectorAll('.btn-choose').forEach(p => p.addEventListener('click', () => { tier = p.dataset.t; track('package_select', { tier }); renderDynamic(); }));
-    document.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => { track('accept_open', { tier }); openEsign(); }));
+    // Every Accept button waits for the tick. The ticks stay in step: tick one and all are ticked.
+    const setAck = on => { ackAt = on ? new Date().toISOString() : null;
+      document.querySelectorAll('.ack-box').forEach(x => { x.checked = on; });
+      document.querySelectorAll('[data-acc], #acceptBtn').forEach(b => b.classList.toggle('needs-ack', !on));
+      if (on) document.querySelectorAll('.ack.miss').forEach(x => x.classList.remove('miss'));
+      track('read_ack', { on }); };
+    document.querySelectorAll('.ack-box').forEach(x => x.addEventListener('change', () => setAck(x.checked)));
+    document.querySelectorAll('[data-acc], #acceptBtn').forEach(b => b.classList.add('needs-ack'));
+    const tryAccept = b => { if (!ackAt) { const wrap = b.parentElement; const a = wrap && wrap.querySelector('.ack'); if (a) { a.classList.add('miss'); a.scrollIntoView({ block: 'center', behavior: 'smooth' }); } track('accept_blocked', { why: 'not_ticked' }); return; }
+      track('accept_open', { tier }); openEsign(); };
+    window.__ackText = ackText;
+    document.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => tryAccept(b)));
     // Dots under the swipe cards follow the card in view.
     const pc = document.getElementById('pcards'), pd = document.getElementById('pdots');
     if (pc && pd) pc.addEventListener('scroll', () => { const w = pc.firstElementChild ? pc.firstElementChild.offsetWidth + 12 : 1; const i = Math.round(pc.scrollLeft / w); pd.querySelectorAll('span').forEach((s, k) => s.classList.toggle('on', k === i)); }, { passive: true });
@@ -319,7 +336,7 @@
     syncWide(); if (wideMq.addEventListener) wideMq.addEventListener('change', syncWide);
     protectDrawing();
     const ab = document.getElementById('acceptBtn');
-    if (ab) ab.addEventListener('click', () => { track('accept_open', { tier }); openEsign(); });
+    if (ab) ab.addEventListener('click', () => { if (!ackAt) { const a = document.querySelector('.cta-ack .ack'); if (a) { a.classList.add('miss'); a.scrollIntoView({ block: 'center', behavior: 'smooth' }); } track('accept_blocked', { why: 'not_ticked' }); return; } track('accept_open', { tier }); openEsign(); });
     renderDynamic();
   }
 
@@ -447,7 +464,7 @@
           const consent = [overlay.querySelector('#c1t').textContent.trim(), overlay.querySelector('#c2t').textContent.trim()];
           errEl.style.display = 'none';
           const btn = overlay.querySelector('#signBtn'); btn.disabled = true; btn.textContent = 'Submitting...';
-          api('/sign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tier, name, signature, email, consent }) })
+          api('/sign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tier, name, signature, email, consent, readAck: ackAt ? { text: window.__ackText || '', at: ackAt } : null }) })
             .then(r => { if (r.ok) { step = 3; draw(r); } else { errEl.textContent = r.error || 'Something went wrong.'; errEl.style.display = 'block'; btn.disabled = false; btn.textContent = 'Apply signature & accept'; } })
             .catch(() => { errEl.textContent = 'Network error - please try again.'; errEl.style.display = 'block'; btn.disabled = false; btn.textContent = 'Apply signature & accept'; });
         });
