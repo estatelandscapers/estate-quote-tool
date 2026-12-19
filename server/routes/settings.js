@@ -37,6 +37,12 @@ router.put('/', (req, res) => {
   KEYS.forEach(k => { if (req.body[k] !== undefined) settingSet(k, req.body[k]); });
   res.json({ ok: true });
 });
+// v66: the address ZeptoMail posts bounce reports to, and whether any have arrived. Admin only.
+router.get('/mail-hook', (req, res) => {
+  if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'admin only' });
+  const st = require('../utils/mailLog').hookState();
+  res.json({ url: `https://${req.get('host')}/api/public/mail-events/${st.key}`, last: st.last, bounces30: st.bounces30, backfill: st.backfill });
+});
 // Why the sample-quote link in estimator emails would be missing, for the Settings page.
 router.get('/estimator-status', (req, res) => {
   try { res.json(require('../utils/estimator').sampleStatus()); } catch (e) { res.status(500).json({ error: e.message }); }

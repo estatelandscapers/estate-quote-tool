@@ -1261,3 +1261,6 @@ th{border-bottom-width:1px;}
 
 /* v65 */
 .adjbad td{background:var(--bad-soft);}
+
+/* v66 */
+.tag-fail{background:var(--bad-soft);color:var(--red);}

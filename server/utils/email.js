@@ -78,13 +78,14 @@ function zeptoReason(msg) {
   return { human: null, kind: 'other' };
 }
 
-async function sendViaZepto({ to, subject, html, attachments }) {
+async function sendViaZepto({ to, subject, html, attachments, track }) {
   const body = {
     from: { address: fromAddress(), name: FROM_NAME },
     to: [{ email_address: { address: to } }],
     subject, htmlbody: html,
     attachments: (attachments || []).map(a => ({ name: a.filename, content: b64(a.content), mime_type: 'application/pdf' })),
   };
+  if (track) body.client_reference = String(track);      // comes back on a bounce report
   const errors = [];
   for (const url of zeptoEndpoints()) {
     try {
@@ -188,13 +189,14 @@ async function sendMail({ to, subject, html, attachments, track }) {
   }
   const bad = validateEmail(to);
   if (bad) { const e = new Error(bad); e.kind = 'recipient'; throw e; }
-  const payload = { to, subject, html, attachments };
+  const payload = { to, subject, html, attachments, track };
   try {
     if (p === 'zeptomail') await sendViaZepto(payload);
     else if (p === 'resend') await sendViaResend(payload);
     else if (p === 'sendgrid') await sendViaSendgrid(payload);
     else await sendViaSmtp(payload);
     console.log(`[email] sent via ${p} → ${to} (${subject})`);
+    if (track) { try { require('../db').db.prepare('INSERT OR REPLACE INTO mail_sent (track,to_addr,subject) VALUES (?,?,?)').run(String(track), String(to).toLowerCase(), subject || ''); } catch (e) {} }
     return { ok: true, provider: p };
   } catch (e) {
     console.error(`[email] ${p} FAILED → ${to}: ${e.zeptoRaw || e.message}`);

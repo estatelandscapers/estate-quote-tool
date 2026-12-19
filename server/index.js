@@ -56,6 +56,14 @@ app.use('/api/search', require('./routes/search'));
 app.use('/api/sms', require('./routes/sms'));
 app.use('/api/holds', require('./routes/holds'));                   // on hold until a date                       // text messages: settings, test, log                 // universal search (read-only)
 app.use('/api/timeline', require('./routes/timeline'));            // works timeline (admin)          // Meta / Google Ads performance (admin)
+// v66: ZeptoMail reports bounces here. The key in the address is the only way in; it is shown to admins in Editor → Settings.
+app.post('/api/public/mail-events/:key', (req, res) => {
+  const ML = require('./utils/mailLog'); const crypto = require('crypto');
+  const a = Buffer.from(String(req.params.key || '')), b = Buffer.from(ML.hookKey());
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(404).json({ error: 'not found' });
+  let out = {}; try { out = ML.handleHook(req.body || {}); } catch (e) { console.error('[mail] hook:', e.message); }
+  res.json({ ok: true, ...out });
+});
 app.use('/api/public/hipages', require('./routes/publicHipages'));     // hipages bot pushes job photos (key-guarded)
 app.use('/api/public/marketing', require('./routes/publicMarketing')); // Google Ads script push + Meta webhooks (key-guarded)
 app.use('/api/budgets', require('./routes/budgets'));                 // job budgets and the release gate (BUDGETS.md)
@@ -293,5 +301,6 @@ app.listen(PORT, () => {
 try { const LF = require('./utils/leadFiles'); LF.numberAll(); LF.startEnq(); } catch (e) { console.error('[enq] not started:', e.message); }
 try { require('./utils/visits').start(); } catch (e) { console.error('[visits] not started:', e.message); }
   try { require('./utils/sms').start(); } catch (e) { console.error('[sms] failed to start:', e.message); }
+  try { require('./utils/mailLog').backfillOnce(); } catch (e) { console.error('[history] backfill failed:', e.message); }
   try { require('./utils/timeline').start(); } catch (e) { console.error('[timeline] failed to start:', e.message); }
 });

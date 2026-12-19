@@ -11,3 +11,6 @@
 
 ## v65
 Client surcharge or discount per deliverable and per quote, hidden from the client, admin only, separate profit lines, below-cost flag and send confirmation. See CLIENT-ADJUSTMENTS.md.
+
+## v66
+Every quote email is on the lead History with open tracking; failed and bounced sends show as failed with the reason; ZeptoMail bounce reports; check for sent quotes missing from History; one-off backfill. See HISTORY-EMAILS.md.

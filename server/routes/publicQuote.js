@@ -333,13 +333,19 @@ router.post('/:token/sign', async (req, res) => {
       const clientEmail = email || fresh.client_email;
       const outcome = [];
       let anySent = false, anyFail = false;
+      // v66: the signed-contract email to the client is on the lead History, sent or failed.
+      const signedMsgId = require('../utils/ids').newId();
+      const signedHist = (ok, reason) => { try { const ML = require('../utils/mailLog'); const lead = ML.leadForQuote(fresh);
+        ML.logEmail({ id: signedMsgId, lead, quoteId: null, stage: lead ? lead.stage : null, subject: `Your signed contract — Quote ${fresh.quote_number}`, by: 'auto', ok, reason,
+          body: `Contract signed and accepted.\nQuote ${fresh.quote_number} — ${fresh.project_title}\nSigned by ${name} at ${sydneyTime(fresh.accepted_at)} (Sydney time)\nSigned contract PDF ${pdf ? 'attached' : 'could NOT be attached'}.`,
+          note: `Signed contract emailed to ${clientEmail} automatically` }); } catch (e) { console.error('[signed] history', e.message); } };
       try {
         if (clientEmail) {
-          const r = await sendMail({ to: clientEmail, subject: `Your signed contract — Quote ${fresh.quote_number}`, html, attachments });
-          if (r && r.skipped) { outcome.push('client: SMTP not configured'); anyFail = true; }
-          else { outcome.push('client: sent to ' + clientEmail); anySent = true; }
+          const r = await sendMail({ to: clientEmail, subject: `Your signed contract — Quote ${fresh.quote_number}`, html, attachments, track: signedMsgId });
+          if (r && r.skipped) { outcome.push('client: SMTP not configured'); anyFail = true; signedHist(false, r.reason); }
+          else { outcome.push('client: sent to ' + clientEmail); anySent = true; signedHist(true); }
         } else { outcome.push('client: no email address given'); anyFail = true; }
-      } catch (e) { outcome.push('client FAILED: ' + e.message); anyFail = true; console.error('client email failed', e.message); }
+      } catch (e) { outcome.push('client FAILED: ' + e.message); anyFail = true; console.error('client email failed', e.message); signedHist(false, e.message); }
       try {
         // Office copy only: an earlier signed revision is now waiting to be closed.
         const officeHtml = replaced.length ? html + `<p style="border-left:3px solid #1E5BFF;padding-left:10px;"><b>This replaces ${replaced.join(', ')}.</b> ${replaced.join(', ')} no longer counts as the won job. Open the quote tool to close ${replaced.length === 1 ? 'it' : 'them'} as the predecessor — selections and the purchase order move across when you do.</p>` : html;

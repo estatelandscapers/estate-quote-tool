@@ -168,6 +168,17 @@ async function send({ type, ref, lead, quoteId, to, body, by = 'auto', history =
     const id = extra.id || newId();
     db.prepare('INSERT INTO sms_log (id,lead_id,quote_id,type,ref,to_number,body,status,provider_id,parts,cost,error,sent_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(id, lead ? lead.id : null, quoteId || null, type, ref || null, extra.to || null, body || null, status, extra.providerId || null, body ? measure(body).parts : null, extra.cost == null ? null : extra.cost, extra.error || null, by);
+    // v66: a text that was attempted and did not go (no mobile number, trial list, daily limit) is on the
+    // lead History as not sent, with the reason. A sent or provider-failed text is written further down.
+    if ((status === 'held' || status === 'skipped') && lead && history) {
+      try {
+        const note = `${auto ? 'Automatic text: ' + typeOf(type).label : typeOf(type) ? 'Text: ' + typeOf(type).label : 'Text message'} · NOT SENT: ${extra.error || status}`;
+        // An automatic text is retried on a timer; say it once, not on every pass.
+        if (!db.prepare("SELECT 1 FROM lead_messages WHERE lead_id=? AND channel='sms' AND outcome='failed' AND note=? LIMIT 1").get(lead.id, note))
+          db.prepare('INSERT INTO lead_messages (id,lead_id,channel,stage,subject,body,sent_by,outcome,note,fail_reason) VALUES (?,?,?,?,?,?,?,?,?,?)')
+            .run(newId(), lead.id, 'sms', lead.stage || null, null, body || null, by, 'failed', note, extra.error || status);
+      } catch (e) {}
+    }
     return { ok: status === 'sent', status, error: extra.error || null, hint: hintFor(extra.error), id };
   };
   try {

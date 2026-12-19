@@ -2060,6 +2060,7 @@ async function leadConsole(v) {
         </div>
         <div class="legend" style="margin-bottom:12px;">The message above is written for the step this lead is on. Email is sent from here with your signature. WhatsApp opens on your phone with your name and number added. SMS sends the short version.</div>
         <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--grey);margin-bottom:6px;">History</div>
+        ${(st.historyGaps || []).map(g => `<div class="emailbar failed" style="margin-bottom:8px;"><b>Quote ${esc(g.quoteNumber)} is marked sent (${esc(sydTime(g.sentAt))}) but its email is not in this History.</b> <button class="btn btn-ghost btn-sm" data-hfix="${esc(g.quoteId)}" style="margin-left:6px;">Add it from the quote's sent record</button></div>`).join('')}
         <div class="timeline" id="leadTimeline">
           ${history.length ? history.map(m => {
             // Short entries render as before. Long ones get "Read more", expanding to the
@@ -2074,9 +2075,10 @@ async function leadConsole(v) {
             };
             const opened = m.opens ? (m.opens.count ? `<span class="tag tag-accepted" title="first ${esc(sydTime(m.opens.first))}${m.opens.country ? ' · ' + esc(m.opens.country) : ''}">opened ${m.opens.count}×</span>` : '<span class="tag tag-superseded" title="No open recorded yet. Some mail apps block or pre-load images, so treat this as indicative.">not opened</span>') : '';
             return `<div class="tl" style="--c:${(CHAN[m.channel] || CHAN.note)[1]};">
-            <b>${esc(sydTime(m.at))}</b> — ${esc((CHAN[m.channel] || CHAN.note)[0])}${m.outcome === 'sent' ? ' sent' : ''} ${opened}
+            <b>${esc(sydTime(m.at))}</b> — ${esc((CHAN[m.channel] || CHAN.note)[0])}${m.outcome === 'sent' ? ' sent' : ''} ${m.outcome === 'failed' ? `<span class="tag tag-fail" title="${esc(m.failReason || '')}">${m.bounce ? 'BOUNCED' : 'FAILED · not sent'}</span>` : ''}${m.outcome === 'sent' && m.bounce ? `<span class="tag tag-rem" title="${esc(m.failReason || '')}">delayed</span>` : ''}${m.backfilled ? '<span class="tag tag-superseded" title="This email went out before quote emails carried a tracking image, so opens cannot be shown.">opens not tracked</span>' : ''} ${opened}
             ${m.sentBy ? `<span class="muted"> · ${esc(m.sentBy)}</span>` : ''}
             ${m.subject ? `<div class="muted" style="font-size:10.5px;margin-top:2px;"><b>${esc(m.subject)}</b></div>` : ''}
+            ${m.failReason ? `<div style="font-size:10.5px;margin-top:2px;color:var(--red);font-weight:700;">${esc(m.failReason)}</div>` : ''}
             ${clip(m.body)}${clip(m.note)}</div>`; }).join('')
             : '<div class="muted" style="font-size:11.5px;">Nothing sent yet.</div>'}
         </div>
@@ -2085,6 +2087,10 @@ async function leadConsole(v) {
 
   $('#backLeads').addEventListener('click', () => { state.leadId = null; state.leadStage = null; leadsTab(v); });
   const tlEl = $('#leadTimeline');
+  v.querySelectorAll('[data-hfix]').forEach(bt => bt.addEventListener('click', async () => {
+    const r = await api(`/quotes/${bt.dataset.hfix}/history-fix`, { method: 'POST' });
+    toast(r.ok ? 'Added to History' : (r.error || 'Could not add it')); leadConsole(v);
+  }));
   if (tlEl) tlEl.addEventListener('click', e => {
     const more = e.target.closest('.tlMore'), less = e.target.closest('.tlLess');
     if (!more && !less) return;
@@ -2741,6 +2747,8 @@ async function quoteEditor(v) {
       ${q.internalViews ? `<span class="muted" title="Your own views and previews — never counted as client views">${q.internalViews} internal (not counted)</span>` : ''}
       ${q.legacyViews ? `<span class="muted" title="Recorded before views were attributed">${q.legacyViews} older views (unattributed)</span>` : ''}
       ${q.sentAt ? `<span class="muted">sent ${esc(sydTime(q.sentAt))} to ${esc(q.sentTo || '')}${q.sentBy ? ' by ' + esc(q.sentBy) : ''}${q.sendCount > 1 ? ` · ${q.sendCount}×` : ''}</span>` : ''}
+      ${q.sendFail ? `<span class="tag tag-fail" title="${esc(q.sendFail)}">EMAIL BOUNCED · ${esc(q.sendFail.slice(0, 70))}</span>` : ''}
+      ${q.historyGap ? `<span class="tag tag-fail" title="This quote is marked sent but the lead History has no email entry for it.">NOT IN LEAD HISTORY</span><a href="#" id="histFix" style="font-weight:700;color:var(--blue);">Add it</a>` : ''}
       ${q.link ? `<span class="muted">reading ${esc(q.link.activeLabel)}${q.link.lastOpened ? ' · last ' + esc(sydTime(q.link.lastOpened)) : ''}</span><span class="signal sig-${q.link.signal}" title="${esc(q.link.signalWhy || '')}">${SIG_LABEL[q.link.signal] || q.link.signal}</span><a href="#" id="openBehaviour" style="font-weight:700;">Behaviour record →</a>` : ''}
     </div>
     ${q.wonRevision ? `<div class="revbar wait"><div><b>Not signed yet — ${esc(q.wonRevision.quoteNumber)} is still the won job</b>
@@ -2978,6 +2986,7 @@ async function quoteEditor(v) {
   $('#backList').addEventListener('click', () => { state.quoteId = null; route(); });
   $('#copyLink').addEventListener('click', () => { $('#linkInput').select(); navigator.clipboard?.writeText(link); toast('Link copied'); });
   const ob = $('#openBehaviour'); if (ob) ob.addEventListener('click', e => { e.preventDefault(); openBehaviour(q.id); });
+  const hf = $('#histFix'); if (hf) hf.addEventListener('click', async e => { e.preventDefault(); const r = await api(`/quotes/${q.id}/history-fix`, { method: 'POST' }); toast(r.ok ? 'Added to the lead History' : (r.error || 'Could not add it')); reload(); });
   const mw = $('#markWon'); if (mw) mw.addEventListener('click', () => { const f = $('#wonForm'); f.hidden = !f.hidden; if (!f.hidden) { f.scrollIntoView({ behavior: 'smooth', block: 'start' }); $('#wonRef').focus(); } });
   const wc = $('#wonCancel'); if (wc) wc.addEventListener('click', () => { $('#wonForm').hidden = true; });
   let wonFileData = null;
@@ -4504,6 +4513,7 @@ async function settingsTab(v) {
       <button class="btn btn-ghost btn-sm" id="testEmail">Send test email</button>
       <span id="testResult" style="font-size:11.5px;"></span>
     </div>
+    <div id="mailHook" style="font-size:11.5px;margin:0 0 12px;"></div>
     <button class="btn btn-blue" id="saveCompany">Save company</button></div>
   <div class="card"><h2>Lead inbox (Gmail)</h2>
     <div class="sub">Watches the mailbox for hipages Job Details emails and turns each accepted lead into an enquiry automatically. Configured with IMAP_HOST / IMAP_USER / IMAP_PASS / IMAP_FROM in Railway.</div>
@@ -4553,6 +4563,15 @@ async function settingsTab(v) {
     });
   });
   $('#saveLab').addEventListener('click', save(['crew_day_rate', 'crew_people', 'extra_person_rate', 'hours_per_day'], 'Rates saved'));
+  if ($('#mailHook')) api('/settings/mail-hook').then(h => {
+    if (!h || !h.url) return;
+    $('#mailHook').innerHTML = `<div class="legend" style="margin:0;"><b>Bounce reports (ZeptoMail webhook)</b> ${h.last ? `<span class="tag tag-accepted">connected</span> last report ${esc(sydTime(String(h.last.at).slice(0, 19).replace('T', ' ')))}` : '<span class="tag tag-rem">not connected yet</span>'} · ${h.bounces30} bounce${h.bounces30 === 1 ? '' : 's'} in 30 days
+      <br>In ZeptoMail: Agents → your agent → Webhooks → Add Webhook. Paste this address, tick <b>Soft bounced</b> and <b>Hard bounced</b>, then Add. Press Send Test there and this line turns to connected.
+      <div style="display:flex;gap:6px;margin-top:6px;"><input id="mailHookUrl" readonly value="${esc(h.url)}" style="font-size:11px;"><button class="btn btn-ghost btn-sm" id="mailHookCopy">Copy</button></div>
+      <span class="muted">Treat this address like a password: anyone who has it can report a bounce.</span>
+      ${h.backfill ? `<br><span class="muted">History backfill on ${esc(sydTime(String(h.backfill.at).slice(0, 19).replace('T', ' ')))}: ${h.backfill.filled} quote email${h.backfill.filled === 1 ? '' : 's'} added${h.backfill.quotes && h.backfill.quotes.length ? ' (' + esc(h.backfill.quotes.join(', ')) + ')' : ''}; ${h.backfill.noLead} sent quote${h.backfill.noLead === 1 ? ' has' : 's have'} no lead to write to.</span>` : ''}</div>`;
+    $('#mailHookCopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(h.url); toast('Copied'); } catch (e) { $('#mailHookUrl').select(); } });
+  }).catch(() => {});
   $('#testEmail').addEventListener('click', async () => {
     const el = $('#testResult'); el.innerHTML = '<span class="muted">Testing…</span>';
     const r = await api('/settings/test-email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to: $('#testTo').value }) });

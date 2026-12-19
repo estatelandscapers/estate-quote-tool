@@ -325,8 +325,14 @@ function sendAck({ email, name, ref, audience, files = [], missing = [] }) {
          <b>${missing.length === 1 ? 'One file didn\'t come through:' : 'Some files didn\'t come through:'}</b>
          ${esc(missing.join(', '))}.<br>Could you reply to this email with ${missing.length === 1 ? 'it' : 'them'} attached, quoting ${ref}?</p>`
     : '';
+  // v66: the acknowledgement is on the lead History, sent or failed, with open tracking.
+  const ackId = require('../utils/ids').newId();
+  const ackHist = (ok, reason) => { try { const lead = db.prepare('SELECT * FROM leads WHERE enquiry_ref=?').get(ref); if (!lead) return;
+    require('../utils/mailLog').logEmail({ id: ackId, lead, stage: lead.stage, subject: `We've received your enquiry — ${ref}`, by: 'auto', ok, reason,
+      body: `Thanks for your enquiry, reference ${ref}.${files.length ? ' Files received: ' + files.join(', ') + '.' : ''}${missing.length ? ' Files that did not come through: ' + missing.join(', ') + '.' : ''}`,
+      note: `Enquiry acknowledgement emailed to ${email} automatically` }); } catch (e) { console.error('[enquiry] history', e.message); } };
   sendMail({
-    to: email,
+    to: email, track: ackId,
     subject: `We've received your enquiry — ${ref}`,
     html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#000">
 <p>Hi ${esc(first)},</p>
@@ -339,7 +345,7 @@ ${list}${chase}
 <p>Estate Landscapers<br>
 <span style="color:#666">Licensed Landscapers · LIC 487076C · enquiry@estatelandscapers.com.au</span></p>
 </div>`,
-  }).catch(e => console.log(`[enquiry] ack email failed for ${ref}: ${e.message}`));
+  }).then(r => ackHist(!(r && r.skipped), r && r.reason)).catch(e => { console.log(`[enquiry] ack email failed for ${ref}: ${e.message}`); ackHist(false, e.message); });
 }
 
 // First-run check: /api/public/enquiry/health — safe to expose, no secrets returned.

@@ -280,6 +280,7 @@ function fullQuote(q) {
     ...viewStats(q.id),
     link: (() => { try { return require('../utils/linkAnalytics').quick(q); } catch (e) { return null; } })(),
     sentAt: q.sent_at || null, sentTo: q.sent_to || null, sentBy: q.sent_by || null, sendCount: q.send_count || 0,
+    sendFail: q.send_fail || null, historyGap: (() => { try { return require('../utils/mailLog').gapForQuote(q); } catch (e) { return false; } })(),
     sentSubject: q.sent_subject || null, sentMessage: q.sent_message || null, ...c,
   };
 }
@@ -544,11 +545,21 @@ router.post('/:id/send', async (req, res) => {
   const html = quoteEmailHtml({ message: b.message || '', link, quoteNumber: q.quote_number, validUntil: b.validUntil });
   const subject = b.subject || `Quote ${q.quote_number} — Estate Landscapers`;
   const results = [];
+  // v66: every quote email is written to the lead History, with open tracking. The row id is
+  // fixed before sending so the tracking image and any bounce report point at it.
+  const ML = require('../utils/mailLog');
+  const msgId = newId(), who = req.user.name || req.user.username;
+  const hLead = ML.leadForQuote(q);
+  const nth = (q.send_count || 0) + 1;
+  const hNote = `Quote ${q.quote_number} ${nth > 1 ? `resent (send ${nth})` : (String(q.quote_number).includes('.') ? 'revision sent' : 'sent')} to ${to} from the quote page`;
+  const hBody = `${b.message || ''}\n\nQuote link: ${link}`.trim();
   try {
-    const r = await sendMail({ to, subject, html });
+    const r = await sendMail({ to, subject, html, track: msgId });
     if (r && r.skipped) throw new Error(r.reason);
     results.push('client: sent to ' + to);
   } catch (e) {
+    // Nothing went out: the quote is not marked sent and the lead does not move. History says why.
+    try { ML.logEmail({ id: msgId, lead: hLead, quoteId: q.id, stage: hLead ? hLead.stage : null, subject, body: hBody, by: who, ok: false, reason: e.message, note: hNote }); } catch (e2) { console.error('[send] history', e2.message); }
     return res.status(502).json({ error: e.message, hint: e.hint, field: e.kind === 'recipient' ? 'to' : null });
   }
   const cc = ccRaw;
@@ -556,10 +567,14 @@ router.post('/:id/send', async (req, res) => {
     try { await sendMail({ to: cc, subject: `[Copy] ${subject}`, html }); results.push('office: copied'); }
     catch (e) { results.push('office copy FAILED: ' + e.message); }
   }
+  try {
+    ML.logEmail({ id: msgId, lead: hLead, quoteId: q.id, stage: 'quotesent', subject, body: hBody, by: who, ok: true,
+      note: hNote + (results[1] ? ' · ' + results[1] : ''), prev: hLead ? { stage: hLead.stage, status: hLead.status, followup: hLead.next_followup } : null });
+  } catch (e) { console.error('[send] history', e.message); }
   // Keep the client's email address up to date, and remember what we said.
   db.prepare(`UPDATE quotes SET client_email=COALESCE(NULLIF(?,''), client_email),
       sent_at=datetime('now'), sent_to=?, sent_subject=?, sent_message=?, sent_by=?,
-      send_count=COALESCE(send_count,0)+1,
+      send_count=COALESCE(send_count,0)+1, send_fail=NULL,
       status=CASE WHEN status='draft' THEN 'sent' ELSE status END,
       updated_at=datetime('now') WHERE id=?`)
     .run(to, to, subject, b.message || '', req.user.name || req.user.username, q.id);
@@ -577,6 +592,15 @@ router.post('/:id/send', async (req, res) => {
   res.json({ ok: true, results, sendCount: (q.send_count || 0) + 1 });
 });
 
+// v66: a quote marked sent with no email row in the lead History. Adds the row from the sent record.
+router.post('/:id/history-fix', (req, res) => {
+  const q = db.prepare('SELECT * FROM quotes WHERE id=?').get(req.params.id);
+  if (!q) return res.status(404).json({ error: 'Not found' });
+  const ML = require('../utils/mailLog');
+  const id = ML.fillGap(q, `added by ${req.user ? (req.user.name || req.user.username) : 'the office'} from the quote's sent record`);
+  if (!id) return res.status(409).json({ error: 'Nothing to add: this quote already has its email in the lead History, or it has no lead.' });
+  res.json({ ok: true });
+});
 // Configure how a percentage surcharge is targeted.
 // v65: client surcharge or discount. Admin only. Body: { quotePct?, items?: { <itemId>: pct } }
 // Positive = surcharge, negative = discount. Answers with what it did to the profit picture,

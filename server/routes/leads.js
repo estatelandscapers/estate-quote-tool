@@ -489,6 +489,7 @@ router.get('/:id/state', (req, res) => {
     nextPhaseLabel: (PHASES.find(p => p.id === nextPhase) || {}).label,
     quote: quote ? { id: quote.id, number: quote.quote_number, status: quote.status } : null,
     chases, suggestCloseout: chases >= 2 && phase === 2,
+    historyGaps: (() => { try { return require('../utils/mailLog').gapsForLead(l.id); } catch (e) { return []; } })(),
   });
 });
 
@@ -1066,6 +1067,8 @@ router.post('/:id/message', async (req, res) => {
       outcome = 'sent';
       if (!l.email) db.prepare('UPDATE leads SET email=? WHERE id=?').run(to, l.id);
     } catch (e) {
+      // v66: a failed send is on the History as failed. The lead does not move.
+      try { require('../utils/mailLog').logEmail({ id: msgId, lead: l, stage: l.stage, subject: b.subject || 'Estate Landscapers', body: b.body, by: who, ok: false, reason: e.message, note: `Email to ${to}` }); } catch (e2) {}
       return res.status(502).json({ error: e.message, hint: e.hint });
     }
   }
@@ -1073,7 +1076,11 @@ router.post('/:id/message', async (req, res) => {
   // rep texted from their own phone, exactly as before.
   if (channel === 'sms' && b.send) {
     const r = await require('../utils/sms').send({ type: 'manual', lead: l, to: b.to || l.phone, body: b.body, by: who, history: false });
-    if (!r.ok) return res.status(r.status === 'off' || r.status === 'unconfigured' ? 409 : 502).json({ error: r.status === 'held' ? 'Trial mode: this number is not on the trial list, so the text was not sent.' : (r.error || 'The text could not be sent.'), hint: r.hint, smsStatus: r.status });
+    if (!r.ok) {
+      // v66: an attempted text that did not go is on the History as failed. 'off' and 'not connected' never attempted it.
+      if (!['off', 'unconfigured'].includes(r.status)) { try { db.prepare('INSERT INTO lead_messages (id,lead_id,channel,stage,subject,body,sent_by,outcome,note,fail_reason) VALUES (?,?,?,?,?,?,?,?,?,?)').run(newId(), l.id, 'sms', l.stage || null, null, b.body || null, who, 'failed', 'Text message · NOT SENT: ' + (r.error || r.status), r.error || r.status); } catch (e2) {} }
+  if (!r.ok) return res.status(r.status === 'off' || r.status === 'unconfigured' ? 409 : 502).json({ error: r.status === 'held' ? 'Trial mode: this number is not on the trial list, so the text was not sent.' : (r.error || 'The text could not be sent.'), hint: r.hint, smsStatus: r.status });
+    }
     outcome = 'sent';
   }
   // A human reached out: a pending code email is no longer wanted.
@@ -1173,9 +1180,12 @@ router.post('/:id/close', async (req, res) => {
     const msgId = newId();
     try {
       const sent = await sendMail({ to, subject: b.subject || 'Your landscaping enquiry', html, track: msgId });
-      if (sent && sent.skipped) return res.status(502).json({ error: sent.reason });
+      if (sent && sent.skipped) throw new Error(sent.reason);
       emailed = to;
-    } catch (e) { return res.status(502).json({ error: e.message, hint: e.hint }); }
+    } catch (e) {
+      try { require('../utils/mailLog').logEmail({ id: msgId, lead: l, stage: l.stage, subject: b.subject || 'Your landscaping enquiry', body: b.body, by: who, ok: false, reason: e.message, note: 'Close-out email: ' + r.label + ' · lead not closed' }); } catch (e2) {}
+      return res.status(502).json({ error: e.message, hint: e.hint });
+    }
     db.prepare(`INSERT INTO lead_messages (id,lead_id,channel,stage,subject,body,sent_by,outcome,note) VALUES (?,?,?,?,?,?,?,?,?)`)
       .run(msgId, l.id, 'email', r.stage, b.subject || null, b.body || null, who, 'sent', 'Close-out email: ' + r.label);
   }
@@ -1268,11 +1278,12 @@ router.get('/:id/not-a-fit-message', (req, res) => {
 });
 
 router.get('/:id/history', (req, res) => {
-  const rows = db.prepare('SELECT * FROM lead_messages WHERE lead_id=? ORDER BY created_at DESC').all(req.params.id);
+  const rows = db.prepare('SELECT * FROM lead_messages WHERE lead_id=? ORDER BY created_at DESC, rowid DESC').all(req.params.id);
   const opens = require('../utils/estimator').opensFor(rows.filter(r => r.channel === 'email' && r.outcome === 'sent').map(r => r.id));
   res.json(rows.map(r => ({ id: r.id, channel: r.channel, stage: r.stage, subject: r.subject,
     body: r.body, sentBy: r.sent_by, outcome: r.outcome, note: r.note, at: r.created_at,
-    opens: r.channel === 'email' && r.outcome === 'sent' ? (opens[r.id] || { count: 0 }) : null })));
+    quoteId: r.quote_id || null, failReason: r.fail_reason || null, bounce: r.bounce_kind || null, backfilled: !!r.backfilled,
+    opens: r.channel === 'email' && r.outcome === 'sent' && !r.backfilled ? (opens[r.id] || { count: 0 }) : null })));
 });
 // The email funnel for the Leads tab: sent → opened → code used → ballpark → booked.
 router.get('/estimator-funnel', (req, res) => {

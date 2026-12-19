@@ -53,7 +53,7 @@ function sameOrigin(req, res, next) {
 function redact(url) {
   return String(url || '')
     .replace(/([?&](?:key|token|code|k|t|sig|password)=)[^&]*/gi, '$1***')
-    .replace(/(\/(?:q|api\/public\/quote|api\/public\/estimate\/s)\/)([A-Za-z0-9_-]{4})[A-Za-z0-9_-]{8,}/g, '$1$2***');
+    .replace(/(\/(?:q|api\/public\/quote|api\/public\/estimate\/s|api\/public\/mail-events)\/)([A-Za-z0-9_-]{4})[A-Za-z0-9_-]{8,}/g, '$1$2***');
 }
 
 // Backup, restore and maintenance: a signed-in admin, or the BACKUP_KEY sent as a header

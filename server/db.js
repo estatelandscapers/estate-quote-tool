@@ -942,6 +942,14 @@ addColumn('quotes', 'contract_ex', 'REAL');
 // v65: client surcharge or discount, per deliverable and across the whole quote (percent; negative = discount)
 addColumn('quote_items', 'client_adj_pct', 'REAL');
 addColumn('quotes', 'client_adj_pct', 'REAL');
+// v66: every email is on the lead History, failed and bounced ones included.
+['quote_id TEXT', 'fail_reason TEXT', 'bounce_kind TEXT', 'prev_stage TEXT', 'prev_status TEXT', 'prev_followup TEXT', 'backfilled INTEGER DEFAULT 0']
+  .forEach(c => addColumn('lead_messages', c.split(' ')[0], c.split(' ').slice(1).join(' ')));
+addColumn('quotes', 'send_fail', 'TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS mail_sent (track TEXT PRIMARY KEY, to_addr TEXT, subject TEXT, created_at TEXT DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS idx_mail_sent_to ON mail_sent(to_addr);
+CREATE TABLE IF NOT EXISTS mail_events (id TEXT PRIMARY KEY, kind TEXT, ref TEXT, recipient TEXT, subject TEXT, reason TEXT, message_id TEXT, created_at TEXT DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS idx_lead_messages_quote ON lead_messages(quote_id);`);
 // v44: stock level for items kept in numbers (blades, fuel, PPE). NULL = not counted.
 addColumn('inv_items', 'qty', 'REAL');
 addColumn('inv_items', 'min_qty', 'REAL');
