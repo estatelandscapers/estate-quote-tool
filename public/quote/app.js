@@ -279,7 +279,7 @@
           <div><div class="hw-title">${esc(D.projectTitle || 'Landscape Works')} Fee Proposal <span class="hw-qn">&middot; Quote ${esc(D.quoteNumber)}</span></div>
             <div class="hw-who">${esc(D.client || '')}</div>
             <div class="hw-addr">${esc(D.address || '')}</div></div>
-          <div class="badges">${greenBadges[0] || ''}${c.abn ? `<span class="badge green">&#10003; ${esc(c.abn)}</span>` : ''}<span class="brk"></span>${greenBadges.slice(1).join('')}</div>
+          <div class="badges">${greenBadges[0] || ''}${c.abn ? `<span class="badge green">&#10003; ${esc(c.abn)}</span>` : ''}<span class="brk"></span>${greenBadges.slice(1).filter(b => !/projects delivered|client rating/.test(b)).join('')}<span class="brk"></span>${greenBadges.slice(1).filter(b => /projects delivered|client rating/.test(b)).join('')}</div>
           <div class="hw-co">${esc(c.address || '')}</div>
         </div>
         <div class="hw-right">
